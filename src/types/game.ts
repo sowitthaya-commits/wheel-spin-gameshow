@@ -46,11 +46,14 @@ export interface GameState {
   spinData: SpinData | null;
 }
 
+export type AppGameMode = 'WHEEL' | 'RAFFLE';
+
 export interface GameConfig {
   gameTitle: string;
   logoUrl?: string;          // Base64 or image URL
   bgmTrack: string;
   timerDurationSec: number;
+  activeMode?: AppGameMode;  // Defaults to 'WHEEL'
   adminPassword?: string;
   firebaseConfig?: {
     apiKey?: string;
@@ -70,4 +73,77 @@ export interface SpinHistoryLog {
   playerName: string;
   prizeLabel: string;
   triggerType: 'MANUAL' | 'AUTO';
+}
+
+export interface RaffleEntry {
+  id: string;
+  name: string;
+}
+
+export interface RaffleWinner {
+  entryId: string;
+  name: string;
+  round: number;
+  wonAt: number;
+}
+
+export interface RaffleDisqualification {
+  entryId: string;
+  byPrizeId: string;
+  byPrizeName: string;
+}
+
+export interface RafflePrize {
+  id: string;
+  name: string;
+  imageUrl?: string;
+  entries: RaffleEntry[];
+  eliminatedIds: string[];
+  disqualifiedEntries?: RaffleDisqualification[];
+  targetRound: number;
+  spinDurationSec: number;
+  finalSpinDurationSec: number;
+  elimPauseSec: number;
+  winner: RaffleWinner | null;
+  winnerRemovedFromOthers?: boolean;
+}
+
+export type RaffleStatus = 'IDLE' | 'SPINNING' | 'ELIMINATING' | 'PAUSED' | 'WINNER';
+
+export interface RaffleSpinData {
+  spinId: string;
+  prizeId: string;
+  round: number;
+  targetRound: number;
+  isFinalRound: boolean;
+  startAngle: number;
+  targetAngle: number;
+  durationMs: number;
+  startTimestamp: number;
+  selectedEntryId: string;
+  selectedName: string;
+}
+
+export interface RaffleState {
+  activePrizeId: string;
+  status: RaffleStatus;
+  currentRound: number;
+  pauseRequested?: boolean;
+  spinData: RaffleSpinData | null;
+  lastEliminated: {
+    entryId: string;
+    name: string;
+    round: number;
+    shownAt: number;
+  } | null;
+}
+
+export interface RaffleHistoryLog {
+  id: string;
+  prizeId: string;
+  prizeName: string;
+  winnerName: string;
+  totalEntries: number;
+  winningRound: number;
+  timestamp: number;
 }
