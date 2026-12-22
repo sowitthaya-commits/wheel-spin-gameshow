@@ -48,7 +48,8 @@ const mockSyncState = {
   isReady: true,
 };
 
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
+const mockPush = vi.fn();
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: mockPush }) }));
 vi.mock('../src/hooks/useGameSync', () => ({ useGameSync: () => mockSyncState }));
 vi.mock('../src/hooks/useSoundEngine', () => ({
   useSoundEngine: () => ({
@@ -74,8 +75,11 @@ import PlayerPage from '../src/app/play/page';
 
 describe('Dual-Mode Stage & Mobile Player Lock', () => {
   beforeEach(() => {
+    vi.clearAllMocks();
     window.localStorage.setItem('wheel_selected_player_id', 'p1');
+    window.history.replaceState({}, '', '/');
     mockSyncState.config.activeMode = 'WHEEL';
+    mockSyncState.raffleState.status = 'IDLE';
   });
 
   it('switches StagePage between WHEEL and RAFFLE in-place while keeping AudioControls mounted', () => {
@@ -92,5 +96,25 @@ describe('Dual-Mode Stage & Mobile Player Lock', () => {
     const { getByText, queryByRole } = render(<PlayerPage />);
     expect(getByText(/กำลังอยู่ในช่วงจับฉลากรางวัลพิเศษ/i)).toBeDefined();
     expect(queryByRole('button', { name: /กดหมุน|SPIN/i })).toBeNull();
+  });
+
+  it('auto-redirects PlayerPage (/play) to /?viewer=1 when Raffle starts SPINNING', () => {
+    mockSyncState.config.activeMode = 'RAFFLE';
+    mockSyncState.raffleState.status = 'SPINNING';
+    render(<PlayerPage />);
+    expect(mockPush).toHaveBeenCalledWith('/?viewer=1');
+  });
+
+  it('auto-redirects StagePage (?viewer=1) back to /play when Admin switches back to WHEEL, while main projector (/) stays', () => {
+    // 1. Main projector (/) stays on WHEEL without redirecting
+    mockSyncState.config.activeMode = 'WHEEL';
+    window.history.replaceState({}, '', '/');
+    render(<StagePage />);
+    expect(mockPush).not.toHaveBeenCalled();
+
+    // 2. Mobile viewer (/?viewer=1) returns to /play when activeMode becomes WHEEL
+    window.history.replaceState({}, '', '/?viewer=1');
+    render(<StagePage />);
+    expect(mockPush).toHaveBeenCalledWith('/play');
   });
 });

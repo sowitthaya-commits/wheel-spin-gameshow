@@ -137,4 +137,66 @@ describe('Raffle Stage Components', () => {
     );
     expect(mockPlayFanfare).not.toHaveBeenCalled();
   });
+
+  it('does NOT call onAdvanceFromElimination in readOnlyViewer mode during ELIMINATING', async () => {
+    vi.useFakeTimers();
+    try {
+      const onAdvance = vi.fn();
+      const prize: RafflePrize = {
+        id: 'rp1',
+        name: 'iPhone 16 Pro',
+        entries: [
+          { id: 'e1', name: 'คุณเอ' },
+          { id: 'e2', name: 'คุณบี' },
+        ],
+        eliminatedIds: ['e1'],
+        disqualifiedEntries: [],
+        targetRound: 2,
+        spinDurationSec: 4,
+        finalSpinDurationSec: 6,
+        elimPauseSec: 0.5,
+        winner: null,
+      };
+      const elimState: RaffleState = {
+        activePrizeId: 'rp1',
+        status: 'ELIMINATING',
+        currentRound: 1,
+        spinData: {
+          spinId: 'spin_elim_1',
+          prizeId: 'rp1',
+          round: 1,
+          targetRound: 2,
+          isFinalRound: false,
+          startAngle: 0,
+          targetAngle: 2160,
+          durationMs: 4000,
+          startTimestamp: Date.now() - 4100,
+          selectedEntryId: 'e1',
+          selectedName: 'คุณเอ',
+        },
+        lastEliminated: {
+          entryId: 'e1',
+          name: 'คุณเอ',
+          round: 1,
+          shownAt: Date.now(),
+        },
+      };
+
+      render(
+        <RaffleStageView
+          gameTitle="LUCKY SHOW"
+          prizes={[prize]}
+          raffleState={elimState}
+          readOnlyViewer={true}
+          onCompleteSpin={vi.fn()}
+          onAdvanceFromElimination={onAdvance}
+        />
+      );
+
+      vi.advanceTimersByTime(3000);
+      expect(onAdvance).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

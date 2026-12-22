@@ -14,6 +14,7 @@ export default function PlayerPage() {
     gameState,
     slices,
     players,
+    raffleState,
     triggerSpin,
     isReady = true,
   } = useGameSync();
@@ -71,12 +72,18 @@ export default function PlayerPage() {
 
   const isRaffleMode = config.activeMode === 'RAFFLE';
 
-  // When the wheel starts spinning (for anyone in the game), automatically redirect everyone to the stage screen
+  // When the wheel starts spinning in WHEEL mode, redirect everyone to stage screen (/)
+  // When Raffle starts SPINNING or ELIMINATING in RAFFLE mode, redirect mobile devices to read-only viewer (/?viewer=1)
   useEffect(() => {
     if (!isRaffleMode && gameState.status === 'SPINNING') {
       router.push('/');
+    } else if (
+      isRaffleMode &&
+      (raffleState?.status === 'SPINNING' || raffleState?.status === 'ELIMINATING')
+    ) {
+      router.push('/?viewer=1');
     }
-  }, [isRaffleMode, gameState.status, router]);
+  }, [isRaffleMode, gameState.status, raffleState?.status, router]);
 
   // Remaining time calculation
   const isPaused = Boolean(gameState.isPaused && (gameState.remainingSecWhenPaused ?? 0) > 0);
@@ -111,7 +118,7 @@ export default function PlayerPage() {
             รอบนี้ควบคุมโดยทีมงาน — สามารถรับชมการลุ้นรางวัลได้ที่หน้าจอหลัก เมื่อกลับมาโหมดวงล้อเดิมหน้านี้จะเปิดใช้งานให้อัตโนมัติครับ
           </p>
           <Link
-            href="/"
+            href="/?viewer=1"
             className="mt-2 inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-gold-dark via-gold to-gold-light px-6 py-3 text-sm font-black text-stage-dark shadow-lg hover:brightness-110 transition"
           >
             <Tv className="h-4 w-4" />

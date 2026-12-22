@@ -14,6 +14,7 @@ interface RaffleStageViewProps {
   logoUrl?: string;
   prizes: RafflePrize[];
   raffleState: RaffleState;
+  readOnlyViewer?: boolean;
   onCompleteSpin: (spinId: string) => Promise<void> | void;
   onAdvanceFromElimination: (expectedSpinId: string) => Promise<boolean> | void;
 }
@@ -23,6 +24,7 @@ export const RaffleStageView: React.FC<RaffleStageViewProps> = ({
   logoUrl,
   prizes,
   raffleState,
+  readOnlyViewer = false,
   onCompleteSpin,
   onAdvanceFromElimination,
 }) => {
@@ -100,6 +102,11 @@ export const RaffleStageView: React.FC<RaffleStageViewProps> = ({
       playEliminationSfx();
     }
 
+    // Read-only mobile viewers only watch visuals & audio; they never fire Firebase advance transactions
+    if (readOnlyViewer) {
+      return;
+    }
+
     const pauseMs = Math.max(500, (activePrize.elimPauseSec || 2.5) * 1000);
     const shownAt = raffleState.lastEliminated?.shownAt || Date.now();
     const remainingDelay = Math.max(0, shownAt + pauseMs - Date.now());
@@ -110,6 +117,7 @@ export const RaffleStageView: React.FC<RaffleStageViewProps> = ({
 
     return () => clearTimeout(timer);
   }, [
+    readOnlyViewer,
     raffleState.status,
     raffleState.spinData,
     raffleState.lastEliminated,
@@ -138,10 +146,11 @@ export const RaffleStageView: React.FC<RaffleStageViewProps> = ({
   }, [raffleState.status, raffleState.spinData, playFanfare]);
 
   const handleWheelSpinComplete = useCallback(async () => {
+    if (readOnlyViewer) return;
     if (raffleState.spinData?.spinId) {
       await onCompleteSpin(raffleState.spinData.spinId);
     }
-  }, [raffleState.spinData, onCompleteSpin]);
+  }, [readOnlyViewer, raffleState.spinData, onCompleteSpin]);
 
   const handleCloseWinnerModal = () => {
     setIsDismissedLocally(true);

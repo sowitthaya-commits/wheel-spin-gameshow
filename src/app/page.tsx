@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useGameSync } from '../hooks/useGameSync';
 import { useSoundEngine } from '../hooks/useSoundEngine';
 import { StageHeader } from '../components/stage/StageHeader';
@@ -27,7 +28,26 @@ export default function StagePage() {
     isReady = true,
   } = useGameSync();
 
+  const router = useRouter();
   const activeMode = config.activeMode || 'WHEEL';
+  const [isReadOnlyViewer, setIsReadOnlyViewer] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('viewer') === '1';
+  });
+
+  // Sync viewer query flag on mount / navigation
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      setIsReadOnlyViewer(new URLSearchParams(window.location.search).get('viewer') === '1');
+    }
+  }, []);
+
+  // Mobile players redirected via /?viewer=1 automatically return to /play when Admin switches back to WHEEL
+  useEffect(() => {
+    if (isReadOnlyViewer && activeMode === 'WHEEL') {
+      router.push('/play');
+    }
+  }, [isReadOnlyViewer, activeMode, router]);
 
   const { playPegTick, playCountdownBeep, playFanfare } = useSoundEngine();
 
@@ -47,9 +67,9 @@ export default function StagePage() {
   const activePlayer = players.find(p => p.id === gameState.activePlayerId);
   const activePlayerName = activePlayer ? activePlayer.name : 'ยังไม่ได้เลือก';
 
-  // Timer calculation loop (only runs in WHEEL mode)
+  // Timer calculation loop (only runs in WHEEL mode on non-viewer stage screens)
   useEffect(() => {
-    if (activeMode !== 'WHEEL' || gameState.status !== 'COUNTDOWN') {
+    if (isReadOnlyViewer || activeMode !== 'WHEEL' || gameState.status !== 'COUNTDOWN') {
       hasTriggeredAutoSpinRef.current = false;
       if (activeMode === 'WHEEL' && gameState.status === 'IDLE') {
         setRemainingSec(gameState.remainingSecWhenPaused || config.timerDurationSec || 60);
@@ -87,6 +107,7 @@ export default function StagePage() {
 
     return () => clearInterval(interval);
   }, [
+    isReadOnlyViewer,
     activeMode,
     gameState.status,
     gameState.timerEndTimestamp,
@@ -102,6 +123,7 @@ export default function StagePage() {
   const handleSpinComplete = async (winningSliceId: string) => {
     playFanfare();
     setIsWinnerModalOpen(true);
+    if (isReadOnlyViewer) return;
     await completeSpin(
       winningSliceId,
       gameState.spinData?.playerName || activePlayerName,
@@ -164,6 +186,7 @@ export default function StagePage() {
           logoUrl={config.logoUrl}
           prizes={rafflePrizes}
           raffleState={raffleState}
+          readOnlyViewer={isReadOnlyViewer}
           onCompleteSpin={completeRaffleSpin}
           onAdvanceFromElimination={advanceRaffleFromElimination}
         />
