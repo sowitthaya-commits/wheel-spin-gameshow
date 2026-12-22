@@ -39,3 +39,20 @@ body {
 .border-gold-metallic {
   border-image: linear-gradient(to right, #D4AF37, #FFF5C0, #F5B041, #9E6B15) 1;
 }
+
+/* Dramatic Strike-Through Elimination Sweep Animation */
+@keyframes strikethroughSweep {
+  0% {
+    transform: scaleX(0);
+    opacity: 0.7;
+  }
+  100% {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+}
+
+.animate-strikethrough {
+  transform-origin: left center;
+  animation: strikethroughSweep 0.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
