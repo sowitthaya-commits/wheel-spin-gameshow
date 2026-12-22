@@ -12,11 +12,15 @@ import {
   Clock,
   Sparkles,
   AlertTriangle,
+  Tv,
 } from 'lucide-react';
 
 interface LiveControlTabProps {
   gameState: GameState;
   players: PlayerItem[];
+  isStageInWheelMode?: boolean;
+  isStageSwitchLocked?: boolean;
+  onSwitchStageToWheel?: () => void;
   onSelectActivePlayer: (playerId: string) => void;
   onStartTimer: (durationSec?: number) => void;
   onPauseTimer: () => void;
@@ -30,6 +34,9 @@ interface LiveControlTabProps {
 export const LiveControlTab: React.FC<LiveControlTabProps> = ({
   gameState,
   players,
+  isStageInWheelMode = true,
+  isStageSwitchLocked = false,
+  onSwitchStageToWheel,
   onSelectActivePlayer,
   onStartTimer,
   onPauseTimer,
@@ -52,6 +59,25 @@ export const LiveControlTab: React.FC<LiveControlTabProps> = ({
 
   return (
     <div className="flex flex-col gap-6">
+      {/* Off-stage warning banner when projector is currently showing Raffle Mode */}
+      {!isStageInWheelMode && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-3xl border border-blue-400/50 bg-blue-500/15 p-4 text-blue-100 shadow-lg">
+          <div className="flex items-center gap-2.5 text-sm font-bold">
+            <Tv className="h-5 w-5 text-blue-300 shrink-0" />
+            <span>จอใหญ่กำลังแสดงโหมดจับฉลากอยู่ — กดสลับจอใหญ่กลับวงล้อเดิมก่อนเริ่มนับเวลาหรือหมุนวงล้อ</span>
+          </div>
+          {onSwitchStageToWheel && (
+            <button
+              onClick={onSwitchStageToWheel}
+              disabled={isStageSwitchLocked}
+              className="shrink-0 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 px-4 py-2 text-xs font-black text-white shadow hover:brightness-110 disabled:opacity-40 transition"
+            >
+              สลับจอใหญ่กลับวงล้อเดิม
+            </button>
+          )}
+        </div>
+      )}
+
       {/* 1. Active Player Selection */}
       <div className="rounded-3xl border border-white/10 bg-stage-card/80 p-6 backdrop-blur-md shadow-xl">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4">
@@ -210,7 +236,7 @@ export const LiveControlTab: React.FC<LiveControlTabProps> = ({
                 handleStartWithCustom();
               }
             }}
-            disabled={gameState.status === 'SPINNING'}
+            disabled={gameState.status === 'SPINNING' || !isStageInWheelMode}
             className="flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 py-3.5 px-4 font-bold text-white shadow-lg hover:brightness-110 active:scale-95 disabled:opacity-50 transition"
           >
             <Play className="h-5 w-5 fill-white" />
@@ -277,7 +303,7 @@ export const LiveControlTab: React.FC<LiveControlTabProps> = ({
           {/* Force Spin */}
           <button
             onClick={onForceSpin}
-            disabled={gameState.status === 'SPINNING'}
+            disabled={gameState.status === 'SPINNING' || !isStageInWheelMode}
             className="flex items-center gap-2 rounded-2xl bg-gradient-to-r from-rose-600 to-red-600 py-3.5 px-6 font-black text-white shadow-lg hover:brightness-110 active:scale-95 disabled:opacity-50 transition"
           >
             <FastForward className="h-5 w-5 fill-white" />

@@ -9,7 +9,11 @@ import { PrizeSetupTab } from '../../components/admin/PrizeSetupTab';
 import { PlayerRosterTab } from '../../components/admin/PlayerRosterTab';
 import { StatsTab } from '../../components/admin/StatsTab';
 import { JoinQrModal } from '../../components/admin/JoinQrModal';
+import { RaffleLiveTab } from '../../components/admin/raffle/RaffleLiveTab';
+import { RaffleSetupTab } from '../../components/admin/raffle/RaffleSetupTab';
+import { RaffleHistoryTab } from '../../components/admin/raffle/RaffleHistoryTab';
 import { normalizePercentages } from '../../lib/wheel-math';
+import { AppGameMode } from '../../types/game';
 import {
   ShieldCheck,
   Gamepad2,
@@ -20,9 +24,13 @@ import {
   Tv,
   Smartphone,
   LogOut,
+  Gift,
+  Trophy,
+  Radio,
 } from 'lucide-react';
 
 type AdminTab = 'live' | 'prizes' | 'players' | 'stats';
+type RaffleTab = 'raffle_live' | 'raffle_setup' | 'raffle_history';
 
 export default function AdminPage() {
   const {
@@ -31,6 +39,9 @@ export default function AdminPage() {
     slices,
     players,
     history,
+    rafflePrizes,
+    raffleState,
+    raffleHistory,
     isFirebase,
     updateConfig,
     updateGameState,
@@ -38,11 +49,24 @@ export default function AdminPage() {
     updatePlayers,
     triggerSpin,
     resetStats,
+    updateRafflePrizes,
+    triggerRaffleSpin,
+    completeRaffleSpin,
+    advanceRaffleFromElimination,
+    pauseRaffle,
+    resetRafflePrize,
+    resetAllRafflePrizes,
+    removeWinnerFromOtherPrizes,
+    resetRaffleHistory,
+    switchStageToWheel,
+    switchStageToRafflePrize,
     isReady = true,
   } = useGameSync();
 
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
+  const [adminViewMode, setAdminViewMode] = useState<AppGameMode>('WHEEL');
   const [activeTab, setActiveTab] = useState<AdminTab>('live');
+  const [raffleTab, setRaffleTab] = useState<RaffleTab>('raffle_live');
   const [showQrModal, setShowQrModal] = useState<boolean>(false);
 
   const adminPin = process.env.NEXT_PUBLIC_ADMIN_PASSWORD || '1234';
@@ -147,6 +171,51 @@ export default function AdminPage() {
     await updateSlices(normalized);
   };
 
+  const handleAdjustRaffleTargetRound = async (prizeId: string, newTargetRound: number) => {
+    const updated = rafflePrizes.map(p =>
+      p.id === prizeId ? { ...p, targetRound: Math.max(1, newTargetRound) } : p
+    );
+    await updateRafflePrizes(updated);
+  };
+
+  // Backup orchestration timers (+300ms behind Stage) so Raffle auto-chain never stalls even if Stage tab isn't open
+  useEffect(() => {
+    if (raffleState.status !== 'SPINNING' || !raffleState.spinData) return;
+    const { spinId, startTimestamp, durationMs } = raffleState.spinData;
+    const delay = Math.max(0, startTimestamp + durationMs + 300 - Date.now());
+    const timer = setTimeout(() => {
+      completeRaffleSpin(spinId);
+    }, delay);
+    return () => clearTimeout(timer);
+  }, [raffleState.status, raffleState.spinData, completeRaffleSpin]);
+
+  useEffect(() => {
+    if (raffleState.status !== 'ELIMINATING' || !raffleState.spinData) return;
+    const activePrize = rafflePrizes.find(p => p.id === raffleState.activePrizeId);
+    const pauseMs = Math.max(500, (activePrize?.elimPauseSec || 2.5) * 1000);
+    const shownAt = raffleState.lastEliminated?.shownAt || Date.now();
+    const delay = Math.max(0, shownAt + pauseMs + 300 - Date.now());
+    const spinId = raffleState.spinData.spinId;
+    const timer = setTimeout(() => {
+      advanceRaffleFromElimination(spinId);
+    }, delay);
+    return () => clearTimeout(timer);
+  }, [
+    raffleState.status,
+    raffleState.spinData,
+    raffleState.lastEliminated,
+    raffleState.activePrizeId,
+    rafflePrizes,
+    advanceRaffleFromElimination,
+  ]);
+
+  const liveStageMode: AppGameMode = config.activeMode || 'WHEEL';
+  const liveRafflePrize = rafflePrizes.find(p => p.id === raffleState.activePrizeId);
+  const isStageSwitchLocked =
+    gameState.status === 'SPINNING' ||
+    raffleState.status === 'SPINNING' ||
+    raffleState.status === 'ELIMINATING';
+
   // If not authenticated, render PinGate
   if (!isAuthenticated) {
     return <PinGate correctPin={adminPin} onUnlock={() => setIsAuthenticated(true)} />;
@@ -223,99 +292,248 @@ export default function AdminPage() {
       </nav>
 
       {/* Main Container */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 pt-6">
-        {/* Navigation Tabs */}
-        <div className="flex items-center gap-2 overflow-x-auto pb-4 mb-6 border-b border-white/10 scrollbar-none">
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 pt-5">
+        {/* Persistent Live Stage Status Banner (Shows what projector `/` currently displays) */}
+        <div className="mb-5 flex flex-col md:flex-row md:items-center justify-between gap-3 rounded-2xl border border-gold/30 bg-gradient-to-r from-stage-card via-stage-dark to-stage-card px-5 py-3.5 shadow-lg">
+          <div className="flex items-center gap-2.5 text-sm">
+            <Radio className="h-4 w-4 text-red-400 animate-pulse shrink-0" />
+            <span className="font-bold text-white/90">
+              {liveStageMode === 'RAFFLE'
+                ? `กำลังแสดงบนจอใหญ่: โหมดจับฉลากรางวัล — ${liveRafflePrize?.name || 'รางวัลพิเศษ'}`
+                : 'กำลังแสดงบนจอใหญ่: โหมดวงล้อเดิม (Wheel Spin)'}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {liveStageMode === 'RAFFLE' ? (
+              <button
+                onClick={switchStageToWheel}
+                disabled={isStageSwitchLocked}
+                title={isStageSwitchLocked ? 'รอให้วงล้อหยุดหมุนก่อน' : undefined}
+                className="flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-gold-dark via-gold to-gold-light px-4 py-2 text-xs font-black text-stage-dark shadow hover:brightness-110 disabled:opacity-40 transition"
+              >
+                <Tv className="h-3.5 w-3.5" />
+                <span>นำวงล้อเดิมขึ้นจอใหญ่</span>
+              </button>
+            ) : (
+              rafflePrizes.length > 0 && (
+                <button
+                  onClick={() =>
+                    switchStageToRafflePrize(
+                      raffleState.activePrizeId || rafflePrizes[0].id
+                    )
+                  }
+                  disabled={isStageSwitchLocked}
+                  title={isStageSwitchLocked ? 'รอให้วงล้อหยุดหมุนก่อน' : undefined}
+                  className="flex items-center gap-1.5 rounded-xl border border-gold/50 bg-gold/15 px-4 py-2 text-xs font-bold text-gold hover:bg-gold/25 disabled:opacity-40 transition"
+                >
+                  <Gift className="h-3.5 w-3.5" />
+                  <span>
+                    สลับจอใหญ่ไปจับฉลาก ({liveRafflePrize?.name || rafflePrizes[0].name})
+                  </span>
+                </button>
+              )
+            )}
+          </div>
+        </div>
+
+        {/* Local Admin Workspace Mode Switcher (Decoupled from live projector!) */}
+        <div className="mb-5 flex flex-wrap items-center gap-2">
           <button
-            onClick={() => setActiveTab('live')}
-            className={`flex items-center gap-2 rounded-2xl px-5 py-3 text-sm font-bold transition whitespace-nowrap ${
-              activeTab === 'live'
-                ? 'bg-gradient-to-r from-gold-dark via-gold to-gold-light text-stage-dark shadow-[0_0_20px_rgba(245,176,65,0.4)]'
-                : 'bg-white/5 text-white/70 hover:bg-white/10 hover:text-white'
+            onClick={() => setAdminViewMode('WHEEL')}
+            className={`flex items-center gap-2 rounded-2xl px-5 py-2.5 text-sm font-black border transition ${
+              adminViewMode === 'WHEEL'
+                ? 'border-gold bg-gold/20 text-gold shadow-[0_0_15px_rgba(245,176,65,0.25)]'
+                : 'border-white/15 bg-white/5 text-white/65 hover:bg-white/10 hover:text-white'
             }`}
           >
             <Gamepad2 className="h-4 w-4" />
-            <span>1. ควบคุมเกมสด (Live Control)</span>
+            <span>จัดการโหมดวงล้อเดิม</span>
           </button>
 
           <button
-            onClick={() => setActiveTab('prizes')}
-            className={`flex items-center gap-2 rounded-2xl px-5 py-3 text-sm font-bold transition whitespace-nowrap ${
-              activeTab === 'prizes'
-                ? 'bg-gradient-to-r from-gold-dark via-gold to-gold-light text-stage-dark shadow-[0_0_20px_rgba(245,176,65,0.4)]'
-                : 'bg-white/5 text-white/70 hover:bg-white/10 hover:text-white'
+            onClick={() => setAdminViewMode('RAFFLE')}
+            className={`flex items-center gap-2 rounded-2xl px-5 py-2.5 text-sm font-black border transition ${
+              adminViewMode === 'RAFFLE'
+                ? 'border-gold bg-gold/20 text-gold shadow-[0_0_15px_rgba(245,176,65,0.25)]'
+                : 'border-white/15 bg-white/5 text-white/65 hover:bg-white/10 hover:text-white'
             }`}
           >
-            <Sliders className="h-4 w-4" />
-            <span>2. ตั้งค่าวงล้อ & รางวัล (Prizes)</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('players')}
-            className={`flex items-center gap-2 rounded-2xl px-5 py-3 text-sm font-bold transition whitespace-nowrap ${
-              activeTab === 'players'
-                ? 'bg-gradient-to-r from-gold-dark via-gold to-gold-light text-stage-dark shadow-[0_0_20px_rgba(245,176,65,0.4)]'
-                : 'bg-white/5 text-white/70 hover:bg-white/10 hover:text-white'
-            }`}
-          >
-            <Users className="h-4 w-4" />
-            <span>3. รายชื่อผู้เล่น (Roster)</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('stats')}
-            className={`flex items-center gap-2 rounded-2xl px-5 py-3 text-sm font-bold transition whitespace-nowrap ${
-              activeTab === 'stats'
-                ? 'bg-gradient-to-r from-gold-dark via-gold to-gold-light text-stage-dark shadow-[0_0_20px_rgba(245,176,65,0.4)]'
-                : 'bg-white/5 text-white/70 hover:bg-white/10 hover:text-white'
-            }`}
-          >
-            <BarChart3 className="h-4 w-4" />
-            <span>4. สถิติ & ประวัติ (Stats & Logs)</span>
+            <Gift className="h-4 w-4" />
+            <span>จัดการโหมดจับฉลากรางวัล ({rafflePrizes.length} รางวัล)</span>
           </button>
         </div>
 
-        {/* Tab Content Display */}
-        {activeTab === 'live' && (
-          <LiveControlTab
-            gameState={gameState}
-            players={players}
-            onSelectActivePlayer={handleSelectActivePlayer}
-            onStartTimer={handleStartTimer}
-            onPauseTimer={handlePauseTimer}
-            onResumeTimer={handleResumeTimer}
-            onResetTimer={handleResetTimer}
-            onToggleHoldManual={handleToggleHoldManual}
-            onForceSpin={handleForceSpin}
-            onClearWinner={handleClearWinner}
-          />
-        )}
+        {adminViewMode === 'WHEEL' ? (
+          <>
+            {/* Wheel Spin Navigation Tabs */}
+            <div className="flex items-center gap-2 overflow-x-auto pb-4 mb-6 border-b border-white/10 scrollbar-none">
+              <button
+                onClick={() => setActiveTab('live')}
+                className={`flex items-center gap-2 rounded-2xl px-5 py-3 text-sm font-bold transition whitespace-nowrap ${
+                  activeTab === 'live'
+                    ? 'bg-gradient-to-r from-gold-dark via-gold to-gold-light text-stage-dark shadow-[0_0_20px_rgba(245,176,65,0.4)]'
+                    : 'bg-white/5 text-white/70 hover:bg-white/10 hover:text-white'
+                }`}
+              >
+                <Gamepad2 className="h-4 w-4" />
+                <span>1. ควบคุมเกมสด (Live Control)</span>
+              </button>
 
-        {activeTab === 'prizes' && (
-          <PrizeSetupTab
-            config={config}
-            slices={slices}
-            onUpdateConfig={updateConfig}
-            onUpdateSlices={updateSlices}
-            onNormalizePercentages={handleNormalizePercentages}
-          />
-        )}
+              <button
+                onClick={() => setActiveTab('prizes')}
+                className={`flex items-center gap-2 rounded-2xl px-5 py-3 text-sm font-bold transition whitespace-nowrap ${
+                  activeTab === 'prizes'
+                    ? 'bg-gradient-to-r from-gold-dark via-gold to-gold-light text-stage-dark shadow-[0_0_20px_rgba(245,176,65,0.4)]'
+                    : 'bg-white/5 text-white/70 hover:bg-white/10 hover:text-white'
+                }`}
+              >
+                <Sliders className="h-4 w-4" />
+                <span>2. ตั้งค่าวงล้อ & รางวัล (Prizes)</span>
+              </button>
 
-        {activeTab === 'players' && (
-          <PlayerRosterTab
-            players={players}
-            activePlayerId={gameState.activePlayerId}
-            onUpdatePlayers={updatePlayers}
-            onSelectActivePlayer={handleSelectActivePlayer}
-          />
-        )}
+              <button
+                onClick={() => setActiveTab('players')}
+                className={`flex items-center gap-2 rounded-2xl px-5 py-3 text-sm font-bold transition whitespace-nowrap ${
+                  activeTab === 'players'
+                    ? 'bg-gradient-to-r from-gold-dark via-gold to-gold-light text-stage-dark shadow-[0_0_20px_rgba(245,176,65,0.4)]'
+                    : 'bg-white/5 text-white/70 hover:bg-white/10 hover:text-white'
+                }`}
+              >
+                <Users className="h-4 w-4" />
+                <span>3. รายชื่อผู้เล่น (Roster)</span>
+              </button>
 
-        {activeTab === 'stats' && (
-          <StatsTab
-            slices={slices}
-            history={history}
-            onResetStats={resetStats}
-          />
+              <button
+                onClick={() => setActiveTab('stats')}
+                className={`flex items-center gap-2 rounded-2xl px-5 py-3 text-sm font-bold transition whitespace-nowrap ${
+                  activeTab === 'stats'
+                    ? 'bg-gradient-to-r from-gold-dark via-gold to-gold-light text-stage-dark shadow-[0_0_20px_rgba(245,176,65,0.4)]'
+                    : 'bg-white/5 text-white/70 hover:bg-white/10 hover:text-white'
+                }`}
+              >
+                <BarChart3 className="h-4 w-4" />
+                <span>4. สถิติ & ประวัติ (Stats & Logs)</span>
+              </button>
+            </div>
+
+            {/* Wheel Spin Tab Content */}
+            {activeTab === 'live' && (
+              <LiveControlTab
+                gameState={gameState}
+                players={players}
+                isStageInWheelMode={liveStageMode === 'WHEEL'}
+                isStageSwitchLocked={isStageSwitchLocked}
+                onSwitchStageToWheel={switchStageToWheel}
+                onSelectActivePlayer={handleSelectActivePlayer}
+                onStartTimer={handleStartTimer}
+                onPauseTimer={handlePauseTimer}
+                onResumeTimer={handleResumeTimer}
+                onResetTimer={handleResetTimer}
+                onToggleHoldManual={handleToggleHoldManual}
+                onForceSpin={handleForceSpin}
+                onClearWinner={handleClearWinner}
+              />
+            )}
+
+            {activeTab === 'prizes' && (
+              <PrizeSetupTab
+                config={config}
+                slices={slices}
+                onUpdateConfig={updateConfig}
+                onUpdateSlices={updateSlices}
+                onNormalizePercentages={handleNormalizePercentages}
+              />
+            )}
+
+            {activeTab === 'players' && (
+              <PlayerRosterTab
+                players={players}
+                activePlayerId={gameState.activePlayerId}
+                onUpdatePlayers={updatePlayers}
+                onSelectActivePlayer={handleSelectActivePlayer}
+              />
+            )}
+
+            {activeTab === 'stats' && (
+              <StatsTab
+                slices={slices}
+                history={history}
+                onResetStats={resetStats}
+              />
+            )}
+          </>
+        ) : (
+          <>
+            {/* Raffle Draw Navigation Tabs */}
+            <div className="flex items-center gap-2 overflow-x-auto pb-4 mb-6 border-b border-white/10 scrollbar-none">
+              <button
+                onClick={() => setRaffleTab('raffle_live')}
+                className={`flex items-center gap-2 rounded-2xl px-5 py-3 text-sm font-bold transition whitespace-nowrap ${
+                  raffleTab === 'raffle_live'
+                    ? 'bg-gradient-to-r from-gold-dark via-gold to-gold-light text-stage-dark shadow-[0_0_20px_rgba(245,176,65,0.4)]'
+                    : 'bg-white/5 text-white/70 hover:bg-white/10 hover:text-white'
+                }`}
+              >
+                <Gift className="h-4 w-4" />
+                <span>1. ควบคุมการจับฉลาก (Raffle Live)</span>
+              </button>
+
+              <button
+                onClick={() => setRaffleTab('raffle_setup')}
+                className={`flex items-center gap-2 rounded-2xl px-5 py-3 text-sm font-bold transition whitespace-nowrap ${
+                  raffleTab === 'raffle_setup'
+                    ? 'bg-gradient-to-r from-gold-dark via-gold to-gold-light text-stage-dark shadow-[0_0_20px_rgba(245,176,65,0.4)]'
+                    : 'bg-white/5 text-white/70 hover:bg-white/10 hover:text-white'
+                }`}
+              >
+                <Sliders className="h-4 w-4" />
+                <span>2. จัดการรางวัล &amp; รายชื่อ (Raffle Setup)</span>
+              </button>
+
+              <button
+                onClick={() => setRaffleTab('raffle_history')}
+                className={`flex items-center gap-2 rounded-2xl px-5 py-3 text-sm font-bold transition whitespace-nowrap ${
+                  raffleTab === 'raffle_history'
+                    ? 'bg-gradient-to-r from-gold-dark via-gold to-gold-light text-stage-dark shadow-[0_0_20px_rgba(245,176,65,0.4)]'
+                    : 'bg-white/5 text-white/70 hover:bg-white/10 hover:text-white'
+                }`}
+              >
+                <Trophy className="h-4 w-4" />
+                <span>3. ประวัติผู้ชนะจับฉลาก (Raffle History)</span>
+              </button>
+            </div>
+
+            {raffleTab === 'raffle_live' && (
+              <RaffleLiveTab
+                prizes={rafflePrizes}
+                raffleState={raffleState}
+                liveStageMode={liveStageMode}
+                isStageSwitchLocked={isStageSwitchLocked}
+                onPublishPrizeToStage={switchStageToRafflePrize}
+                onTriggerSpin={triggerRaffleSpin}
+                onPauseRaffle={pauseRaffle}
+                onResetPrize={resetRafflePrize}
+                onResetAllPrizes={resetAllRafflePrizes}
+                onRemoveWinnerFromOthers={removeWinnerFromOtherPrizes}
+                onAdjustTargetRound={handleAdjustRaffleTargetRound}
+              />
+            )}
+
+            {raffleTab === 'raffle_setup' && (
+              <RaffleSetupTab
+                prizes={rafflePrizes}
+                onUpdatePrizes={updateRafflePrizes}
+              />
+            )}
+
+            {raffleTab === 'raffle_history' && (
+              <RaffleHistoryTab
+                history={raffleHistory}
+                onResetHistory={resetRaffleHistory}
+              />
+            )}
+          </>
         )}
       </main>
 
