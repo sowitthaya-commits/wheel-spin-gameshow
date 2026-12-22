@@ -126,7 +126,12 @@ export const RaffleStageView: React.FC<RaffleStageViewProps> = ({
     }
 
     const spinId = raffleState.spinData?.spinId || 'winner';
-    if (lastWinnerFanfareSpinIdRef.current !== spinId) {
+    const dismissedOnReload =
+      typeof window !== 'undefined' &&
+      Boolean(raffleState.spinData?.spinId) &&
+      window.localStorage.getItem('raffle_dismissed_spin_id') === raffleState.spinData?.spinId;
+
+    if (!dismissedOnReload && lastWinnerFanfareSpinIdRef.current !== spinId) {
       lastWinnerFanfareSpinIdRef.current = spinId;
       playFanfare();
     }

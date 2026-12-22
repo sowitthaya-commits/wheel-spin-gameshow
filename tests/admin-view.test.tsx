@@ -180,6 +180,36 @@ describe('Admin Control Panel Components', () => {
     expect(onSelectActivePlayer).toHaveBeenCalledWith('p2');
   });
 
+  it('LiveControlTab disables Reset Timer when projector is not in WHEEL mode', () => {
+    const sampleState: GameState = {
+      status: 'IDLE',
+      activePlayerId: 'p1',
+      isHoldManual: false,
+      timerEndTimestamp: 0,
+      remainingSecWhenPaused: 35,
+      isPaused: true,
+      spinData: null,
+    };
+
+    const { getByRole } = render(
+      <LiveControlTab
+        gameState={sampleState}
+        players={[{ id: 'p1', name: 'คุณสมชาย' }]}
+        isStageInWheelMode={false}
+        onSelectActivePlayer={vi.fn()}
+        onStartTimer={vi.fn()}
+        onPauseTimer={vi.fn()}
+        onResetTimer={vi.fn()}
+        onToggleHoldManual={vi.fn()}
+        onForceSpin={vi.fn()}
+        onClearWinner={vi.fn()}
+      />
+    );
+
+    const resetBtn = getByRole('button', { name: /รีเซ็ตเวลา|Reset/i }) as HTMLButtonElement;
+    expect(resetBtn.disabled).toBe(true);
+  });
+
   it('PrizeSetupTab allows normalizing slice percentages', () => {
     const onNormalize = vi.fn();
     const sampleSlices: SliceItem[] = [

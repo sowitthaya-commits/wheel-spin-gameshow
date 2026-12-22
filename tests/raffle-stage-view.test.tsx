@@ -6,18 +6,21 @@ import { RaffleWinnerModal } from '../src/components/raffle/RaffleWinnerModal';
 import { RaffleStageView } from '../src/components/raffle/RaffleStageView';
 import { RafflePrize, RaffleState } from '../src/types/game';
 
+const mockPlayFanfare = vi.fn();
+
 vi.mock('canvas-confetti', () => ({ default: vi.fn() }));
 vi.mock('../src/hooks/useSoundEngine', () => ({
   useSoundEngine: () => ({
     playPegTick: vi.fn(),
     playEliminationSfx: vi.fn(),
     playFinalRoundAlert: vi.fn(),
-    playFanfare: vi.fn(),
+    playFanfare: mockPlayFanfare,
   }),
 }));
 
 describe('Raffle Stage Components', () => {
   beforeEach(() => {
+    vi.clearAllMocks();
     window.localStorage.clear();
   });
 
@@ -87,5 +90,51 @@ describe('Raffle Stage Components', () => {
     expect(getByText('คุณเอ')).toBeDefined();
     // Should NOT replay grand Winner modal when status is IDLE
     expect(queryByText(/ปิดได้ใน/i)).toBeNull();
+  });
+
+  it('does not replay winner fanfare on reload if spinId was already dismissed locally', () => {
+    window.localStorage.setItem('raffle_dismissed_spin_id', 'spin_done_1');
+    const prize: RafflePrize = {
+      id: 'rp1',
+      name: 'iPhone 16 Pro',
+      entries: [{ id: 'e1', name: 'คุณเอ' }],
+      eliminatedIds: [],
+      disqualifiedEntries: [],
+      targetRound: 1,
+      spinDurationSec: 4,
+      finalSpinDurationSec: 6,
+      elimPauseSec: 2.5,
+      winner: { entryId: 'e1', name: 'คุณเอ', round: 1, wonAt: Date.now() },
+    };
+    const winnerState: RaffleState = {
+      activePrizeId: 'rp1',
+      status: 'WINNER',
+      currentRound: 1,
+      spinData: {
+        spinId: 'spin_done_1',
+        prizeId: 'rp1',
+        round: 1,
+        targetRound: 1,
+        isFinalRound: true,
+        startAngle: 0,
+        targetAngle: 2880,
+        durationMs: 6000,
+        startTimestamp: Date.now() - 7000,
+        selectedEntryId: 'e1',
+        selectedName: 'คุณเอ',
+      },
+      lastEliminated: null,
+    };
+
+    render(
+      <RaffleStageView
+        gameTitle="LUCKY SHOW"
+        prizes={[prize]}
+        raffleState={winnerState}
+        onCompleteSpin={vi.fn()}
+        onAdvanceFromElimination={vi.fn()}
+      />
+    );
+    expect(mockPlayFanfare).not.toHaveBeenCalled();
   });
 });

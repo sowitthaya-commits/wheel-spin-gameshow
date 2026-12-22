@@ -106,7 +106,7 @@ export const LiveControlTab: React.FC<LiveControlTabProps> = ({
                 <button
                   key={p.id}
                   onClick={() => onSelectActivePlayer(p.id)}
-                  disabled={gameState.status === 'SPINNING'}
+                  disabled={gameState.status === 'SPINNING' || !isStageInWheelMode}
                   className={`group relative flex items-center gap-2.5 px-4 py-2.5 rounded-2xl font-bold text-sm transition-all shadow-md active:scale-95 disabled:opacity-50 disabled:pointer-events-none ${
                     isSelected
                       ? 'bg-gradient-to-r from-amber-400 via-gold to-yellow-400 text-stage-dark border-2 border-amber-300 shadow-[0_0_20px_rgba(251,191,36,0.5)] font-black'
@@ -260,7 +260,7 @@ export const LiveControlTab: React.FC<LiveControlTabProps> = ({
           {/* Reset Timer */}
           <button
             onClick={onResetTimer}
-            disabled={gameState.status === 'SPINNING'}
+            disabled={gameState.status === 'SPINNING' || !isStageInWheelMode}
             className="flex items-center justify-center gap-2 rounded-2xl bg-white/10 border border-white/20 py-3.5 px-4 font-bold text-white hover:bg-white/20 active:scale-95 disabled:opacity-50 transition"
           >
             <RotateCcw className="h-5 w-5" />

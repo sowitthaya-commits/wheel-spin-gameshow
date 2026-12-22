@@ -295,10 +295,10 @@ export const RaffleLiveTab: React.FC<RaffleLiveTabProps> = ({
             >
               <Play className="h-5 w-5 fill-white" />
               <span>
-                {isSelectedPaused
-                  ? `หมุนต่อ (รอบที่ ${(raffleState.currentRound || 0) + 1})`
-                  : isSelectedRunning
+                {isSelectedRunning
                   ? `กำลังหมุนรอบที่ ${raffleState.currentRound} / ${selectedPrize.targetRound}...`
+                  : isSelectedPaused || selectedPrize.eliminatedIds.length > 0
+                  ? `หมุนต่อ (รอบที่ ${(isSelectedLiveOnStage ? raffleState.currentRound : selectedPrize.eliminatedIds.length) + 1})`
                   : 'เริ่มจับรางวัล (Start)'}
               </span>
             </button>

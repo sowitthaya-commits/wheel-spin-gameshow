@@ -144,4 +144,34 @@ describe('Admin RaffleLiveTab', () => {
     expect((getByRole('button', { name: /รีเซ็ตรางวัลนี้/i }) as HTMLButtonElement).disabled).toBe(true);
     expect((getByRole('button', { name: /ลบชื่อผู้ชนะออกจากรางวัลอื่น/i }) as HTMLButtonElement).disabled).toBe(true);
   });
+
+  it('shows Resume label when returning to a partially drawn prize in IDLE', () => {
+    const prizes = makePrizes();
+    prizes[0].entries = [
+      { id: 'e1', name: 'A' },
+      { id: 'e2', name: 'B' },
+      { id: 'e3', name: 'C' },
+      { id: 'e4', name: 'D' },
+      { id: 'e5', name: 'E' },
+    ];
+    prizes[0].eliminatedIds = ['e1', 'e2'];
+    prizes[0].targetRound = 5;
+
+    const { getByRole } = render(
+      <RaffleLiveTab
+        prizes={prizes}
+        raffleState={{ ...idleState, activePrizeId: 'rp1', status: 'IDLE', currentRound: 2 }}
+        liveStageMode="RAFFLE"
+        isStageSwitchLocked={false}
+        onPublishPrizeToStage={vi.fn()}
+        onTriggerSpin={vi.fn()}
+        onPauseRaffle={vi.fn()}
+        onResetPrize={vi.fn()}
+        onResetAllPrizes={vi.fn()}
+        onRemoveWinnerFromOthers={vi.fn()}
+        onAdjustTargetRound={vi.fn()}
+      />
+    );
+    expect(getByRole('button', { name: /หมุนต่อ \(รอบที่ 3\)/i })).toBeDefined();
+  });
 });
