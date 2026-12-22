@@ -4,6 +4,8 @@ import {
   DEFAULT_GAME_STATE,
   DEFAULT_SLICES,
   DEFAULT_PLAYERS,
+  DEFAULT_RAFFLE_PRIZES,
+  DEFAULT_RAFFLE_STATE,
 } from './adapter';
 import {
   GameConfig,
@@ -11,15 +13,28 @@ import {
   SliceItem,
   PlayerItem,
   SpinHistoryLog,
+  RafflePrize,
+  RaffleState,
+  RaffleHistoryLog,
+  RaffleSpinData,
 } from '../../types/game';
 import { selectWinningSlice, calculateTargetAngle } from '../wheel-math';
+import {
+  getRemainingRaffleEntries,
+  selectRandomRaffleEntry,
+  calculateRaffleTargetAngle,
+  normalizeParticipantName,
+} from '../raffle-math';
 
 type MessagePayload =
   | { type: 'CONFIG'; payload: GameConfig }
   | { type: 'GAME_STATE'; payload: GameState }
   | { type: 'SLICES'; payload: SliceItem[] }
   | { type: 'PLAYERS'; payload: PlayerItem[] }
-  | { type: 'HISTORY'; payload: SpinHistoryLog[] };
+  | { type: 'HISTORY'; payload: SpinHistoryLog[] }
+  | { type: 'RAFFLE_PRIZES'; payload: RafflePrize[] }
+  | { type: 'RAFFLE_STATE'; payload: RaffleState }
+  | { type: 'RAFFLE_HISTORY'; payload: RaffleHistoryLog[] };
 
 export class LocalBroadcastChannelAdapter implements RealtimeAdapter {
   private channelName: string;
@@ -29,12 +44,18 @@ export class LocalBroadcastChannelAdapter implements RealtimeAdapter {
   private sliceListeners: Set<(slices: SliceItem[]) => void> = new Set();
   private playerListeners: Set<(players: PlayerItem[]) => void> = new Set();
   private historyListeners: Set<(history: SpinHistoryLog[]) => void> = new Set();
+  private rafflePrizeListeners: Set<(prizes: RafflePrize[]) => void> = new Set();
+  private raffleStateListeners: Set<(state: RaffleState) => void> = new Set();
+  private raffleHistoryListeners: Set<(history: RaffleHistoryLog[]) => void> = new Set();
 
   private config: GameConfig;
   private gameState: GameState;
   private slices: SliceItem[];
   private players: PlayerItem[];
   private history: SpinHistoryLog[] = [];
+  private rafflePrizes: RafflePrize[];
+  private raffleState: RaffleState;
+  private raffleHistory: RaffleHistoryLog[] = [];
 
   constructor(channelName: string = 'game_show_wheel_sync') {
     this.channelName = channelName;
@@ -43,6 +64,9 @@ export class LocalBroadcastChannelAdapter implements RealtimeAdapter {
     this.slices = this.loadFromStorage('slices', DEFAULT_SLICES);
     this.players = this.loadFromStorage('players', DEFAULT_PLAYERS);
     this.history = this.loadFromStorage('history', []);
+    this.rafflePrizes = this.loadFromStorage('raffle_prizes', DEFAULT_RAFFLE_PRIZES);
+    this.raffleState = this.loadFromStorage('raffle_state', DEFAULT_RAFFLE_STATE);
+    this.raffleHistory = this.loadFromStorage('raffle_history', []);
 
     if (typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined') {
       try {
@@ -108,6 +132,18 @@ export class LocalBroadcastChannelAdapter implements RealtimeAdapter {
         this.history = msg.payload;
         this.historyListeners.forEach(cb => cb(this.history));
         break;
+      case 'RAFFLE_PRIZES':
+        this.rafflePrizes = msg.payload;
+        this.rafflePrizeListeners.forEach(cb => cb(this.rafflePrizes));
+        break;
+      case 'RAFFLE_STATE':
+        this.raffleState = msg.payload;
+        this.raffleStateListeners.forEach(cb => cb(this.raffleState));
+        break;
+      case 'RAFFLE_HISTORY':
+        this.raffleHistory = msg.payload;
+        this.raffleHistoryListeners.forEach(cb => cb(this.raffleHistory));
+        break;
     }
   }
 
@@ -126,6 +162,15 @@ export class LocalBroadcastChannelAdapter implements RealtimeAdapter {
   }
   getHistory(): SpinHistoryLog[] {
     return this.history;
+  }
+  getRafflePrizes(): RafflePrize[] {
+    return this.rafflePrizes;
+  }
+  getRaffleState(): RaffleState {
+    return this.raffleState;
+  }
+  getRaffleHistory(): RaffleHistoryLog[] {
+    return this.raffleHistory;
   }
 
   // Subscriptions
@@ -157,6 +202,24 @@ export class LocalBroadcastChannelAdapter implements RealtimeAdapter {
     this.historyListeners.add(callback);
     callback(this.history);
     return () => this.historyListeners.delete(callback);
+  }
+
+  subscribeRafflePrizes(callback: (prizes: RafflePrize[]) => void): () => void {
+    this.rafflePrizeListeners.add(callback);
+    callback(this.rafflePrizes);
+    return () => this.rafflePrizeListeners.delete(callback);
+  }
+
+  subscribeRaffleState(callback: (state: RaffleState) => void): () => void {
+    this.raffleStateListeners.add(callback);
+    callback(this.raffleState);
+    return () => this.raffleStateListeners.delete(callback);
+  }
+
+  subscribeRaffleHistory(callback: (history: RaffleHistoryLog[]) => void): () => void {
+    this.raffleHistoryListeners.add(callback);
+    callback(this.raffleHistory);
+    return () => this.raffleHistoryListeners.delete(callback);
   }
 
   // Mutations
@@ -300,5 +363,383 @@ export class LocalBroadcastChannelAdapter implements RealtimeAdapter {
       wonCount: 0,
     }));
     await this.updateSlices(resetSlices);
+  }
+
+  // Raffle Draw Mode Mutations
+  async updateRafflePrizes(prizes: RafflePrize[]): Promise<void> {
+    this.rafflePrizes = [...prizes];
+    this.saveToStorage('raffle_prizes', this.rafflePrizes);
+    this.post({ type: 'RAFFLE_PRIZES', payload: this.rafflePrizes });
+    this.rafflePrizeListeners.forEach(cb => cb(this.rafflePrizes));
+  }
+
+  async updateRaffleState(updates: Partial<RaffleState>): Promise<void> {
+    const latest = this.loadFromStorage('raffle_state', this.raffleState);
+    this.raffleState = { ...latest, ...updates };
+    this.saveToStorage('raffle_state', this.raffleState);
+    this.post({ type: 'RAFFLE_STATE', payload: this.raffleState });
+    this.raffleStateListeners.forEach(cb => cb(this.raffleState));
+  }
+
+  private buildNextRaffleSpin(
+    prize: RafflePrize,
+    currentState: RaffleState
+  ): { nextRound: number; spinData: RaffleSpinData } | null {
+    const remaining = getRemainingRaffleEntries(prize);
+    if (remaining.length === 0) return null;
+
+    const targetRound = Math.max(1, prize.targetRound || 1);
+    const nextRound = currentState.currentRound + 1;
+
+    // Starting fresh from IDLE requires enough remaining entries to reach targetRound
+    if (currentState.status === 'IDLE' && currentState.currentRound === 0 && remaining.length < targetRound) {
+      return null;
+    }
+
+    const isFinalRound = nextRound >= targetRound || remaining.length === 1;
+    const selected = selectRandomRaffleEntry(remaining);
+    const startAngle = currentState.spinData?.targetAngle || 0;
+    const minRotations = isFinalRound ? 8 : 6;
+    const targetAngle = calculateRaffleTargetAngle(startAngle, selected.id, remaining, minRotations);
+    const durationSec = isFinalRound
+      ? Math.max(1, prize.finalSpinDurationSec || 6)
+      : Math.max(1, prize.spinDurationSec || 4);
+
+    const spinData: RaffleSpinData = {
+      spinId: `rspin_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+      prizeId: prize.id,
+      round: nextRound,
+      targetRound,
+      isFinalRound,
+      startAngle,
+      targetAngle,
+      durationMs: durationSec * 1000,
+      startTimestamp: Date.now(),
+      selectedEntryId: selected.id,
+      selectedName: selected.name,
+    };
+
+    return { nextRound, spinData };
+  }
+
+  async triggerRaffleSpin(prizeId: string): Promise<boolean> {
+    const latestState = this.loadFromStorage('raffle_state', this.raffleState);
+    if (latestState.status !== 'IDLE' && latestState.status !== 'PAUSED') {
+      return false;
+    }
+
+    const latestPrizes = this.loadFromStorage('raffle_prizes', this.rafflePrizes);
+    const prize = latestPrizes.find(p => p.id === prizeId);
+    if (!prize || prize.winner) return false;
+
+    const effectiveState: RaffleState =
+      latestState.activePrizeId === prizeId
+        ? latestState
+        : {
+            ...DEFAULT_RAFFLE_STATE,
+            activePrizeId: prizeId,
+            currentRound: prize.eliminatedIds.length,
+          };
+
+    const built = this.buildNextRaffleSpin(prize, effectiveState);
+    if (!built) return false;
+
+    const nextState: RaffleState = {
+      activePrizeId: prizeId,
+      status: 'SPINNING',
+      currentRound: built.nextRound,
+      pauseRequested: false,
+      spinData: built.spinData,
+      lastEliminated: null,
+    };
+
+    this.raffleState = nextState;
+    this.saveToStorage('raffle_state', nextState);
+    this.post({ type: 'RAFFLE_STATE', payload: nextState });
+    this.raffleStateListeners.forEach(cb => cb(nextState));
+    return true;
+  }
+
+  async completeRaffleSpin(spinId: string): Promise<void> {
+    const latestState = this.loadFromStorage('raffle_state', this.raffleState);
+    if (latestState.status !== 'SPINNING' || latestState.spinData?.spinId !== spinId) {
+      return;
+    }
+
+    const spin = latestState.spinData;
+    const latestPrizes = this.loadFromStorage('raffle_prizes', this.rafflePrizes);
+    const prize = latestPrizes.find(p => p.id === spin.prizeId);
+    if (!prize) return;
+
+    if (spin.isFinalRound) {
+      const winnerRecord = {
+        entryId: spin.selectedEntryId,
+        name: spin.selectedName,
+        round: spin.round,
+        wonAt: Date.now(),
+      };
+      const updatedPrizes = latestPrizes.map(p =>
+        p.id === prize.id ? { ...p, winner: winnerRecord } : p
+      );
+
+      const newLog: RaffleHistoryLog = {
+        id: `rlog_${Date.now()}_${Math.random().toString(36).substring(2, 5)}`,
+        prizeId: prize.id,
+        prizeName: prize.name,
+        winnerName: spin.selectedName,
+        totalEntries: prize.entries.length,
+        winningRound: spin.round,
+        timestamp: Date.now(),
+      };
+      const latestHistory = this.loadFromStorage('raffle_history', this.raffleHistory);
+      const nextHistory = [newLog, ...latestHistory];
+
+      const nextState: RaffleState = {
+        ...latestState,
+        status: 'WINNER',
+        pauseRequested: false,
+      };
+
+      // Write state first for atomic CAS across concurrent callers
+      this.raffleState = nextState;
+      this.saveToStorage('raffle_state', nextState);
+      this.post({ type: 'RAFFLE_STATE', payload: nextState });
+      this.raffleStateListeners.forEach(cb => cb(nextState));
+
+      await this.updateRafflePrizes(updatedPrizes);
+
+      this.raffleHistory = nextHistory;
+      this.saveToStorage('raffle_history', nextHistory);
+      this.post({ type: 'RAFFLE_HISTORY', payload: nextHistory });
+      this.raffleHistoryListeners.forEach(cb => cb(nextHistory));
+    } else {
+      const nextStatus = latestState.pauseRequested ? 'PAUSED' : 'ELIMINATING';
+      const nextState: RaffleState = {
+        ...latestState,
+        status: nextStatus,
+        pauseRequested: false,
+        lastEliminated: {
+          entryId: spin.selectedEntryId,
+          name: spin.selectedName,
+          round: spin.round,
+          shownAt: Date.now(),
+        },
+      };
+
+      // Write state first for atomic CAS
+      this.raffleState = nextState;
+      this.saveToStorage('raffle_state', nextState);
+      this.post({ type: 'RAFFLE_STATE', payload: nextState });
+      this.raffleStateListeners.forEach(cb => cb(nextState));
+
+      const alreadyEliminated = prize.eliminatedIds.includes(spin.selectedEntryId);
+      if (!alreadyEliminated) {
+        const updatedPrizes = latestPrizes.map(p =>
+          p.id === prize.id
+            ? { ...p, eliminatedIds: [...p.eliminatedIds, spin.selectedEntryId] }
+            : p
+        );
+        await this.updateRafflePrizes(updatedPrizes);
+      }
+    }
+  }
+
+  async advanceRaffleFromElimination(expectedSpinId: string): Promise<boolean> {
+    const latestState = this.loadFromStorage('raffle_state', this.raffleState);
+    if (
+      latestState.status !== 'ELIMINATING' ||
+      latestState.spinData?.spinId !== expectedSpinId
+    ) {
+      return false;
+    }
+
+    const latestPrizes = this.loadFromStorage('raffle_prizes', this.rafflePrizes);
+    const prize = latestPrizes.find(p => p.id === latestState.activePrizeId);
+    if (!prize || prize.winner) return false;
+
+    const built = this.buildNextRaffleSpin(prize, latestState);
+    if (!built) return false;
+
+    const nextState: RaffleState = {
+      activePrizeId: prize.id,
+      status: 'SPINNING',
+      currentRound: built.nextRound,
+      pauseRequested: false,
+      spinData: built.spinData,
+      lastEliminated: null,
+    };
+
+    this.raffleState = nextState;
+    this.saveToStorage('raffle_state', nextState);
+    this.post({ type: 'RAFFLE_STATE', payload: nextState });
+    this.raffleStateListeners.forEach(cb => cb(nextState));
+    return true;
+  }
+
+  async pauseRaffle(): Promise<void> {
+    const latestState = this.loadFromStorage('raffle_state', this.raffleState);
+    if (latestState.status === 'ELIMINATING') {
+      await this.updateRaffleState({ status: 'PAUSED', pauseRequested: false });
+    } else if (latestState.status === 'SPINNING') {
+      await this.updateRaffleState({ pauseRequested: true });
+    }
+  }
+
+  async resetRafflePrize(prizeId: string): Promise<void> {
+    const latestPrizes = this.loadFromStorage('raffle_prizes', this.rafflePrizes);
+    const updatedPrizes = latestPrizes.map(p => {
+      if (p.id === prizeId) {
+        return {
+          ...p,
+          eliminatedIds: [],
+          winner: null,
+          winnerRemovedFromOthers: false,
+        };
+      }
+      // Reverse any cross-prize disqualifications caused by this prize (rehearsal-safe)
+      const filteredDisq = (p.disqualifiedEntries || []).filter(d => d.byPrizeId !== prizeId);
+      return { ...p, disqualifiedEntries: filteredDisq };
+    });
+
+    await this.updateRafflePrizes(updatedPrizes);
+
+    const latestState = this.loadFromStorage('raffle_state', this.raffleState);
+    if (latestState.activePrizeId === prizeId) {
+      await this.updateRaffleState({
+        status: 'IDLE',
+        currentRound: 0,
+        pauseRequested: false,
+        spinData: null,
+        lastEliminated: null,
+      });
+    }
+  }
+
+  async resetAllRafflePrizes(): Promise<void> {
+    const latestPrizes = this.loadFromStorage('raffle_prizes', this.rafflePrizes);
+    const updatedPrizes = latestPrizes.map(p => ({
+      ...p,
+      eliminatedIds: [],
+      disqualifiedEntries: [],
+      winner: null,
+      winnerRemovedFromOthers: false,
+    }));
+    await this.updateRafflePrizes(updatedPrizes);
+    await this.updateRaffleState({
+      status: 'IDLE',
+      currentRound: 0,
+      pauseRequested: false,
+      spinData: null,
+      lastEliminated: null,
+    });
+  }
+
+  async removeWinnerFromOtherPrizes(wonPrizeId: string): Promise<number> {
+    const latestPrizes = this.loadFromStorage('raffle_prizes', this.rafflePrizes);
+    const wonPrize = latestPrizes.find(p => p.id === wonPrizeId);
+    if (!wonPrize || !wonPrize.winner) return 0;
+
+    const targetKey = normalizeParticipantName(wonPrize.winner.name);
+    let updatedCount = 0;
+
+    const updatedPrizes = latestPrizes.map(p => {
+      if (p.id === wonPrizeId) {
+        return { ...p, winnerRemovedFromOthers: true };
+      }
+      if (p.winner !== null) return p;
+
+      const existingDisq = p.disqualifiedEntries || [];
+      const matchingEntries = p.entries.filter(
+        e =>
+          normalizeParticipantName(e.name) === targetKey &&
+          !existingDisq.some(d => d.entryId === e.id)
+      );
+      if (matchingEntries.length === 0) return p;
+
+      updatedCount++;
+      return {
+        ...p,
+        disqualifiedEntries: [
+          ...existingDisq,
+          ...matchingEntries.map(e => ({
+            entryId: e.id,
+            byPrizeId: wonPrize.id,
+            byPrizeName: wonPrize.name,
+          })),
+        ],
+      };
+    });
+
+    await this.updateRafflePrizes(updatedPrizes);
+    return updatedCount;
+  }
+
+  async resetRaffleHistory(): Promise<void> {
+    this.raffleHistory = [];
+    this.saveToStorage('raffle_history', []);
+    this.post({ type: 'RAFFLE_HISTORY', payload: [] });
+    this.raffleHistoryListeners.forEach(cb => cb([]));
+  }
+
+  async switchStageToWheel(): Promise<void> {
+    const latestGame = this.loadFromStorage('gameState', this.gameState);
+    const latestRaffle = this.loadFromStorage('raffle_state', this.raffleState);
+    if (
+      latestGame.status === 'SPINNING' ||
+      latestRaffle.status === 'SPINNING' ||
+      latestRaffle.status === 'ELIMINATING'
+    ) {
+      return;
+    }
+
+    if (latestRaffle.status === 'WINNER') {
+      await this.updateRaffleState({
+        status: 'IDLE',
+        spinData: null,
+        lastEliminated: null,
+        pauseRequested: false,
+      });
+    }
+    await this.updateConfig({ activeMode: 'WHEEL' });
+  }
+
+  async switchStageToRafflePrize(prizeId: string): Promise<void> {
+    const latestGame = this.loadFromStorage('gameState', this.gameState);
+    const latestRaffle = this.loadFromStorage('raffle_state', this.raffleState);
+    if (
+      latestGame.status === 'SPINNING' ||
+      latestRaffle.status === 'SPINNING' ||
+      latestRaffle.status === 'ELIMINATING'
+    ) {
+      return;
+    }
+
+    // Auto-pause active Wheel countdown so Stage never triggers an off-screen AUTO spin
+    if (latestGame.status === 'COUNTDOWN') {
+      const remaining = Math.max(
+        1,
+        Math.floor((latestGame.timerEndTimestamp - Date.now()) / 1000)
+      );
+      await this.updateGameState({
+        status: 'IDLE',
+        isPaused: true,
+        remainingSecWhenPaused: remaining,
+        timerEndTimestamp: 0,
+      });
+    }
+
+    const latestPrizes = this.loadFromStorage('raffle_prizes', this.rafflePrizes);
+    const prize = latestPrizes.find(p => p.id === prizeId);
+    const currentRound = prize ? prize.eliminatedIds.length : 0;
+
+    await this.updateRaffleState({
+      activePrizeId: prizeId,
+      status: 'IDLE',
+      currentRound,
+      pauseRequested: false,
+      spinData: null,
+      lastEliminated: null,
+    });
+    await this.updateConfig({ activeMode: 'RAFFLE' });
   }
 }

@@ -15,6 +15,8 @@ import {
   DEFAULT_GAME_STATE,
   DEFAULT_SLICES,
   DEFAULT_PLAYERS,
+  DEFAULT_RAFFLE_PRIZES,
+  DEFAULT_RAFFLE_STATE,
 } from './adapter';
 import {
   GameConfig,
@@ -22,8 +24,42 @@ import {
   SliceItem,
   PlayerItem,
   SpinHistoryLog,
+  RafflePrize,
+  RaffleState,
+  RaffleHistoryLog,
+  RaffleSpinData,
 } from '../../types/game';
 import { selectWinningSlice, calculateTargetAngle } from '../wheel-math';
+import {
+  getRemainingRaffleEntries,
+  selectRandomRaffleEntry,
+  calculateRaffleTargetAngle,
+  normalizeParticipantName,
+} from '../raffle-math';
+
+function normalizeRafflePrize(raw: Partial<RafflePrize>, idx: number): RafflePrize {
+  const toArray = <T,>(v: unknown): T[] => {
+    if (!v) return [];
+    return Array.isArray(v) ? v.filter(Boolean) : (Object.values(v) as T[]).filter(Boolean);
+  };
+  return {
+    id: raw.id || `raffle_prize_${idx + 1}`,
+    name: raw.name || `รางวัลที่ ${idx + 1}`,
+    imageUrl: raw.imageUrl || '',
+    entries: toArray(raw.entries),
+    eliminatedIds: toArray(raw.eliminatedIds),
+    disqualifiedEntries: toArray(raw.disqualifiedEntries),
+    targetRound: typeof raw.targetRound === 'number' && raw.targetRound >= 1 ? raw.targetRound : 10,
+    spinDurationSec: typeof raw.spinDurationSec === 'number' && raw.spinDurationSec >= 1 ? raw.spinDurationSec : 4,
+    finalSpinDurationSec:
+      typeof raw.finalSpinDurationSec === 'number' && raw.finalSpinDurationSec >= 1
+        ? raw.finalSpinDurationSec
+        : 6,
+    elimPauseSec: typeof raw.elimPauseSec === 'number' && raw.elimPauseSec >= 0.5 ? raw.elimPauseSec : 2.5,
+    winner: raw.winner || null,
+    winnerRemovedFromOthers: Boolean(raw.winnerRemovedFromOthers),
+  };
+}
 
 export class FirebaseRealtimeAdapter implements RealtimeAdapter {
   private db: Database;
@@ -32,6 +68,9 @@ export class FirebaseRealtimeAdapter implements RealtimeAdapter {
   private slices: SliceItem[];
   private players: PlayerItem[];
   private history: SpinHistoryLog[] = [];
+  private rafflePrizes: RafflePrize[];
+  private raffleState: RaffleState;
+  private raffleHistory: RaffleHistoryLog[] = [];
 
   constructor(firebaseConfig: Record<string, string | undefined>) {
     const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
@@ -41,6 +80,9 @@ export class FirebaseRealtimeAdapter implements RealtimeAdapter {
     this.slices = this.loadFromStorage('slices', DEFAULT_SLICES);
     this.players = this.loadFromStorage('players', DEFAULT_PLAYERS);
     this.history = this.loadFromStorage('history', []);
+    this.rafflePrizes = this.loadFromStorage('raffle_prizes', DEFAULT_RAFFLE_PRIZES);
+    this.raffleState = this.loadFromStorage('raffle_state', DEFAULT_RAFFLE_STATE);
+    this.raffleHistory = this.loadFromStorage('raffle_history', []);
   }
 
   private loadFromStorage<T>(key: string, defaultValue: T): T {
@@ -76,6 +118,15 @@ export class FirebaseRealtimeAdapter implements RealtimeAdapter {
   }
   getHistory(): SpinHistoryLog[] {
     return this.history;
+  }
+  getRafflePrizes(): RafflePrize[] {
+    return this.rafflePrizes;
+  }
+  getRaffleState(): RaffleState {
+    return this.raffleState;
+  }
+  getRaffleHistory(): RaffleHistoryLog[] {
+    return this.raffleHistory;
   }
 
   subscribeConfig(callback: (config: GameConfig) => void): () => void {
@@ -167,6 +218,70 @@ export class FirebaseRealtimeAdapter implements RealtimeAdapter {
       } else {
         this.history = [];
         this.saveToStorage('history', []);
+        callback([]);
+      }
+    });
+    return () => unsub();
+  }
+
+  subscribeRafflePrizes(callback: (prizes: RafflePrize[]) => void): () => void {
+    const prizesRef = ref(this.db, 'raffle/prizes');
+    const unsub: Unsubscribe = onValue(prizesRef, snapshot => {
+      const val = snapshot.val();
+      if (val) {
+        const rawArray: Partial<RafflePrize>[] = Array.isArray(val)
+          ? val.filter(Boolean)
+          : Object.values(val);
+        this.rafflePrizes = rawArray.map((p, idx) => normalizeRafflePrize(p, idx));
+        this.saveToStorage('raffle_prizes', this.rafflePrizes);
+        callback(this.rafflePrizes);
+      } else {
+        this.rafflePrizes = DEFAULT_RAFFLE_PRIZES;
+        set(prizesRef, DEFAULT_RAFFLE_PRIZES);
+        this.saveToStorage('raffle_prizes', DEFAULT_RAFFLE_PRIZES);
+        callback(DEFAULT_RAFFLE_PRIZES);
+      }
+    });
+    return () => unsub();
+  }
+
+  subscribeRaffleState(callback: (state: RaffleState) => void): () => void {
+    const stateRef = ref(this.db, 'raffle/state');
+    const unsub: Unsubscribe = onValue(stateRef, snapshot => {
+      const val = snapshot.val();
+      if (val) {
+        this.raffleState = {
+          ...DEFAULT_RAFFLE_STATE,
+          ...val,
+          spinData: val.spinData || null,
+          lastEliminated: val.lastEliminated || null,
+        };
+        this.saveToStorage('raffle_state', this.raffleState);
+        callback(this.raffleState);
+      } else {
+        this.raffleState = DEFAULT_RAFFLE_STATE;
+        set(stateRef, DEFAULT_RAFFLE_STATE);
+        this.saveToStorage('raffle_state', DEFAULT_RAFFLE_STATE);
+        callback(DEFAULT_RAFFLE_STATE);
+      }
+    });
+    return () => unsub();
+  }
+
+  subscribeRaffleHistory(callback: (history: RaffleHistoryLog[]) => void): () => void {
+    const historyRef = ref(this.db, 'raffle/history');
+    const unsub: Unsubscribe = onValue(historyRef, snapshot => {
+      const val = snapshot.val();
+      if (val) {
+        const arr: RaffleHistoryLog[] = Array.isArray(val)
+          ? val.filter(Boolean)
+          : Object.values(val);
+        this.raffleHistory = arr.sort((a, b) => b.timestamp - a.timestamp);
+        this.saveToStorage('raffle_history', this.raffleHistory);
+        callback(this.raffleHistory);
+      } else {
+        this.raffleHistory = [];
+        this.saveToStorage('raffle_history', []);
         callback([]);
       }
     });
@@ -303,5 +418,362 @@ export class FirebaseRealtimeAdapter implements RealtimeAdapter {
       wonCount: 0,
     }));
     await this.updateSlices(resetSlices);
+  }
+
+  // Raffle Draw Mode Mutations
+  async updateRafflePrizes(prizes: RafflePrize[]): Promise<void> {
+    this.rafflePrizes = [...prizes];
+    this.saveToStorage('raffle_prizes', this.rafflePrizes);
+    await set(ref(this.db, 'raffle/prizes'), prizes);
+  }
+
+  async updateRaffleState(updates: Partial<RaffleState>): Promise<void> {
+    this.raffleState = { ...this.raffleState, ...updates };
+    this.saveToStorage('raffle_state', this.raffleState);
+    await update(ref(this.db, 'raffle/state'), updates);
+  }
+
+  private buildNextRaffleSpin(
+    prize: RafflePrize,
+    currentState: RaffleState
+  ): { nextRound: number; spinData: RaffleSpinData } | null {
+    const remaining = getRemainingRaffleEntries(prize);
+    if (remaining.length === 0) return null;
+
+    const targetRound = Math.max(1, prize.targetRound || 1);
+    const nextRound = (currentState.currentRound || 0) + 1;
+
+    if (currentState.status === 'IDLE' && (currentState.currentRound || 0) === 0 && remaining.length < targetRound) {
+      return null;
+    }
+
+    const isFinalRound = nextRound >= targetRound || remaining.length === 1;
+    const selected = selectRandomRaffleEntry(remaining);
+    const startAngle = currentState.spinData?.targetAngle || 0;
+    const minRotations = isFinalRound ? 8 : 6;
+    const targetAngle = calculateRaffleTargetAngle(startAngle, selected.id, remaining, minRotations);
+    const durationSec = isFinalRound
+      ? Math.max(1, prize.finalSpinDurationSec || 6)
+      : Math.max(1, prize.spinDurationSec || 4);
+
+    return {
+      nextRound,
+      spinData: {
+        spinId: `rspin_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+        prizeId: prize.id,
+        round: nextRound,
+        targetRound,
+        isFinalRound,
+        startAngle,
+        targetAngle,
+        durationMs: durationSec * 1000,
+        startTimestamp: Date.now(),
+        selectedEntryId: selected.id,
+        selectedName: selected.name,
+      },
+    };
+  }
+
+  async triggerRaffleSpin(prizeId: string): Promise<boolean> {
+    const prize = this.rafflePrizes.find(p => p.id === prizeId);
+    if (!prize || prize.winner) return false;
+
+    let didSucceed = false;
+    const stateRef = ref(this.db, 'raffle/state');
+
+    await runTransaction(stateRef, (current: RaffleState | null) => {
+      const state: RaffleState = current
+        ? { ...DEFAULT_RAFFLE_STATE, ...current }
+        : { ...DEFAULT_RAFFLE_STATE, activePrizeId: prizeId };
+
+      if (state.status !== 'IDLE' && state.status !== 'PAUSED') {
+        return;
+      }
+
+      const effectiveState: RaffleState =
+        state.activePrizeId === prizeId
+          ? state
+          : {
+              ...DEFAULT_RAFFLE_STATE,
+              activePrizeId: prizeId,
+              currentRound: prize.eliminatedIds.length,
+            };
+
+      const built = this.buildNextRaffleSpin(prize, effectiveState);
+      if (!built) return;
+
+      didSucceed = true;
+      return {
+        activePrizeId: prizeId,
+        status: 'SPINNING',
+        currentRound: built.nextRound,
+        pauseRequested: false,
+        spinData: built.spinData,
+        lastEliminated: null,
+      };
+    });
+
+    return didSucceed;
+  }
+
+  async completeRaffleSpin(spinId: string): Promise<void> {
+    let committedSpin: RaffleSpinData | null = null;
+    const stateRef = ref(this.db, 'raffle/state');
+
+    await runTransaction(stateRef, (current: RaffleState | null) => {
+      if (!current || current.status !== 'SPINNING' || current.spinData?.spinId !== spinId) {
+        return;
+      }
+
+      committedSpin = current.spinData;
+      if (current.spinData.isFinalRound) {
+        return {
+          ...current,
+          status: 'WINNER',
+          pauseRequested: false,
+        };
+      }
+
+      return {
+        ...current,
+        status: current.pauseRequested ? 'PAUSED' : 'ELIMINATING',
+        pauseRequested: false,
+        lastEliminated: {
+          entryId: current.spinData.selectedEntryId,
+          name: current.spinData.selectedName,
+          round: current.spinData.round,
+          shownAt: Date.now(),
+        },
+      };
+    });
+
+    if (!committedSpin) return;
+    const spin: RaffleSpinData = committedSpin;
+    const prize = this.rafflePrizes.find(p => p.id === spin.prizeId);
+    if (!prize) return;
+
+    if (spin.isFinalRound) {
+      const winnerRecord = {
+        entryId: spin.selectedEntryId,
+        name: spin.selectedName,
+        round: spin.round,
+        wonAt: Date.now(),
+      };
+      const updatedPrizes = this.rafflePrizes.map(p =>
+        p.id === prize.id ? { ...p, winner: winnerRecord } : p
+      );
+      await this.updateRafflePrizes(updatedPrizes);
+
+      const newLog: RaffleHistoryLog = {
+        id: `rlog_${Date.now()}_${Math.random().toString(36).substring(2, 5)}`,
+        prizeId: prize.id,
+        prizeName: prize.name,
+        winnerName: spin.selectedName,
+        totalEntries: prize.entries.length,
+        winningRound: spin.round,
+        timestamp: Date.now(),
+      };
+      await set(ref(this.db, `raffle/history/${newLog.id}`), newLog);
+    } else if (!prize.eliminatedIds.includes(spin.selectedEntryId)) {
+      const updatedPrizes = this.rafflePrizes.map(p =>
+        p.id === prize.id
+          ? { ...p, eliminatedIds: [...p.eliminatedIds, spin.selectedEntryId] }
+          : p
+      );
+      await this.updateRafflePrizes(updatedPrizes);
+    }
+  }
+
+  async advanceRaffleFromElimination(expectedSpinId: string): Promise<boolean> {
+    let didAdvance = false;
+    const stateRef = ref(this.db, 'raffle/state');
+
+    await runTransaction(stateRef, (current: RaffleState | null) => {
+      if (
+        !current ||
+        current.status !== 'ELIMINATING' ||
+        current.spinData?.spinId !== expectedSpinId
+      ) {
+        return;
+      }
+
+      const prize = this.rafflePrizes.find(p => p.id === current.activePrizeId);
+      if (!prize || prize.winner) return;
+
+      // Ensure just-eliminated entry is excluded even if prizes listener is a few ms behind
+      const lastElimId = current.lastEliminated?.entryId;
+      const prizeWithElim: RafflePrize =
+        lastElimId && !prize.eliminatedIds.includes(lastElimId)
+          ? { ...prize, eliminatedIds: [...prize.eliminatedIds, lastElimId] }
+          : prize;
+
+      const built = this.buildNextRaffleSpin(prizeWithElim, current);
+      if (!built) return;
+
+      didAdvance = true;
+      return {
+        activePrizeId: prize.id,
+        status: 'SPINNING',
+        currentRound: built.nextRound,
+        pauseRequested: false,
+        spinData: built.spinData,
+        lastEliminated: null,
+      };
+    });
+
+    return didAdvance;
+  }
+
+  async pauseRaffle(): Promise<void> {
+    if (this.raffleState.status === 'ELIMINATING') {
+      await this.updateRaffleState({ status: 'PAUSED', pauseRequested: false });
+    } else if (this.raffleState.status === 'SPINNING') {
+      await this.updateRaffleState({ pauseRequested: true });
+    }
+  }
+
+  async resetRafflePrize(prizeId: string): Promise<void> {
+    const updatedPrizes = this.rafflePrizes.map(p => {
+      if (p.id === prizeId) {
+        return {
+          ...p,
+          eliminatedIds: [],
+          winner: null,
+          winnerRemovedFromOthers: false,
+        };
+      }
+      const filteredDisq = (p.disqualifiedEntries || []).filter(d => d.byPrizeId !== prizeId);
+      return { ...p, disqualifiedEntries: filteredDisq };
+    });
+    await this.updateRafflePrizes(updatedPrizes);
+
+    if (this.raffleState.activePrizeId === prizeId) {
+      await this.updateRaffleState({
+        status: 'IDLE',
+        currentRound: 0,
+        pauseRequested: false,
+        spinData: null,
+        lastEliminated: null,
+      });
+    }
+  }
+
+  async resetAllRafflePrizes(): Promise<void> {
+    const updatedPrizes = this.rafflePrizes.map(p => ({
+      ...p,
+      eliminatedIds: [],
+      disqualifiedEntries: [],
+      winner: null,
+      winnerRemovedFromOthers: false,
+    }));
+    await this.updateRafflePrizes(updatedPrizes);
+    await this.updateRaffleState({
+      status: 'IDLE',
+      currentRound: 0,
+      pauseRequested: false,
+      spinData: null,
+      lastEliminated: null,
+    });
+  }
+
+  async removeWinnerFromOtherPrizes(wonPrizeId: string): Promise<number> {
+    const wonPrize = this.rafflePrizes.find(p => p.id === wonPrizeId);
+    if (!wonPrize || !wonPrize.winner) return 0;
+
+    const targetKey = normalizeParticipantName(wonPrize.winner.name);
+    let updatedCount = 0;
+
+    const updatedPrizes = this.rafflePrizes.map(p => {
+      if (p.id === wonPrizeId) {
+        return { ...p, winnerRemovedFromOthers: true };
+      }
+      if (p.winner !== null) return p;
+
+      const existingDisq = p.disqualifiedEntries || [];
+      const matchingEntries = p.entries.filter(
+        e =>
+          normalizeParticipantName(e.name) === targetKey &&
+          !existingDisq.some(d => d.entryId === e.id)
+      );
+      if (matchingEntries.length === 0) return p;
+
+      updatedCount++;
+      return {
+        ...p,
+        disqualifiedEntries: [
+          ...existingDisq,
+          ...matchingEntries.map(e => ({
+            entryId: e.id,
+            byPrizeId: wonPrize.id,
+            byPrizeName: wonPrize.name,
+          })),
+        ],
+      };
+    });
+
+    await this.updateRafflePrizes(updatedPrizes);
+    return updatedCount;
+  }
+
+  async resetRaffleHistory(): Promise<void> {
+    this.raffleHistory = [];
+    this.saveToStorage('raffle_history', []);
+    await set(ref(this.db, 'raffle/history'), null);
+  }
+
+  async switchStageToWheel(): Promise<void> {
+    if (
+      this.gameState.status === 'SPINNING' ||
+      this.raffleState.status === 'SPINNING' ||
+      this.raffleState.status === 'ELIMINATING'
+    ) {
+      return;
+    }
+
+    if (this.raffleState.status === 'WINNER') {
+      await this.updateRaffleState({
+        status: 'IDLE',
+        spinData: null,
+        lastEliminated: null,
+        pauseRequested: false,
+      });
+    }
+    await this.updateConfig({ activeMode: 'WHEEL' });
+  }
+
+  async switchStageToRafflePrize(prizeId: string): Promise<void> {
+    if (
+      this.gameState.status === 'SPINNING' ||
+      this.raffleState.status === 'SPINNING' ||
+      this.raffleState.status === 'ELIMINATING'
+    ) {
+      return;
+    }
+
+    if (this.gameState.status === 'COUNTDOWN') {
+      const remaining = Math.max(
+        1,
+        Math.floor((this.gameState.timerEndTimestamp - Date.now()) / 1000)
+      );
+      await this.updateGameState({
+        status: 'IDLE',
+        isPaused: true,
+        remainingSecWhenPaused: remaining,
+        timerEndTimestamp: 0,
+      });
+    }
+
+    const prize = this.rafflePrizes.find(p => p.id === prizeId);
+    const currentRound = prize ? prize.eliminatedIds.length : 0;
+
+    await this.updateRaffleState({
+      activePrizeId: prizeId,
+      status: 'IDLE',
+      currentRound,
+      pauseRequested: false,
+      spinData: null,
+      lastEliminated: null,
+    });
+    await this.updateConfig({ activeMode: 'RAFFLE' });
   }
 }
