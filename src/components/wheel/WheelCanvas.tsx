@@ -10,6 +10,8 @@ interface WheelCanvasProps {
   status?: string;
   logoUrl?: string;
   gameTitle?: string;
+  hidePercentages?: boolean;
+  emptyMessage?: string;
   onPegTick?: (speedFactor: number) => void;
   onSpinComplete?: (winningSliceId: string) => void;
   size?: number;
@@ -21,6 +23,8 @@ export const WheelCanvas: React.FC<WheelCanvasProps> = ({
   status = 'IDLE',
   logoUrl,
   gameTitle = 'LUCKY SPIN',
+  hidePercentages = false,
+  emptyMessage = 'ไม่มีรายการรางวัล',
   onPegTick,
   onSpinComplete,
   size = 540,
@@ -29,6 +33,7 @@ export const WheelCanvas: React.FC<WheelCanvasProps> = ({
   const currentAngleRef = useRef<number>(0);
   const isSpinningRef = useRef<boolean>(false);
   const completedSpinIdRef = useRef<string | null>(null);
+  const lastPegTickTimeRef = useRef<number>(0);
   const [logoImage, setLogoImage] = useState<HTMLImageElement | null>(null);
   const ledPhaseRef = useRef<number>(0);
 
@@ -218,8 +223,11 @@ export const WheelCanvas: React.FC<WheelCanvasProps> = ({
       ctx.fillStyle = '#888';
       ctx.font = '16px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('ไม่มีรายการรางวัล', 0, 0);
+      ctx.fillText(emptyMessage, 0, 0);
     } else {
+      const isDense = sliceAngles.length > 14;
+      const isVeryDense = sliceAngles.length > 30;
+
       sliceAngles.forEach(slice => {
         const startRad = (slice.startAngle * Math.PI) / 180;
         const endRad = (slice.endAngle * Math.PI) / 180;
@@ -235,44 +243,64 @@ export const WheelCanvas: React.FC<WheelCanvasProps> = ({
         ctx.fill();
 
         // Draw radial slice border with polished gold line
-        ctx.strokeStyle = 'rgba(255, 235, 160, 0.65)';
-        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = isVeryDense ? 'rgba(255, 235, 160, 0.45)' : 'rgba(255, 235, 160, 0.65)';
+        ctx.lineWidth = isVeryDense ? 1 : isDense ? 1.5 : 2.5;
         ctx.stroke();
 
         // Inner shadow edge
-        ctx.strokeStyle = 'rgba(0, 0, 0, 0.35)';
-        ctx.lineWidth = 1;
-        ctx.stroke();
+        if (!isVeryDense) {
+          ctx.strokeStyle = 'rgba(0, 0, 0, 0.35)';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
 
-        // Draw Slice Text
+        // Draw Slice Text with adaptive typography for 40-50+ slices
         ctx.save();
         const midAngleRad = (((slice.startAngle + slice.endAngle) / 2) * Math.PI) / 180;
         ctx.rotate(midAngleRad);
 
-        const textDist = wheelRadius * 0.63;
-        ctx.translate(textDist, 0);
-
-        ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillStyle = '#FFFFFF';
         ctx.shadowColor = 'rgba(0, 0, 0, 0.95)';
-        ctx.shadowBlur = 6;
-        ctx.font = slice.arcSpan < 25 ? 'bold 12px sans-serif' : 'bold 15px sans-serif';
+        ctx.shadowBlur = isVeryDense ? 3 : 6;
 
-        // Truncate long text if arc span is small
         let displayLabel = slice.label;
-        if (displayLabel.length > 15) {
-          displayLabel = displayLabel.substring(0, 14) + '…';
-        }
-        ctx.fillText(displayLabel, 0, 0);
+        if (slice.arcSpan < 12) {
+          // Very dense wheel (31-60+ slices): right-aligned near outer rim for maximum readability
+          ctx.translate(wheelRadius - 10, 0);
+          ctx.textAlign = 'right';
+          ctx.font = slice.arcSpan < 8 ? 'bold 9px sans-serif' : 'bold 10px sans-serif';
+          if (displayLabel.length > 14) {
+            displayLabel = displayLabel.substring(0, 13) + '…';
+          }
+          ctx.fillText(displayLabel, 0, 0);
+        } else if (slice.arcSpan < 25) {
+          // Medium dense wheel (15-30 slices)
+          ctx.translate(wheelRadius - 14, 0);
+          ctx.textAlign = 'right';
+          ctx.font = 'bold 12px sans-serif';
+          if (displayLabel.length > 16) {
+            displayLabel = displayLabel.substring(0, 15) + '…';
+          }
+          ctx.fillText(displayLabel, 0, 0);
+        } else {
+          // Classic wheel (<= 14 slices)
+          const textDist = wheelRadius * 0.63;
+          ctx.translate(textDist, 0);
+          ctx.textAlign = 'center';
+          ctx.font = 'bold 15px sans-serif';
+          if (displayLabel.length > 15) {
+            displayLabel = displayLabel.substring(0, 14) + '…';
+          }
+          ctx.fillText(displayLabel, 0, 0);
 
-        // Subtext showing percentage if arc is wide enough
-        if (slice.arcSpan >= 28) {
-          ctx.font = 'bold 11px sans-serif';
-          ctx.fillStyle = '#FFE57F';
-          ctx.shadowBlur = 4;
-          ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
-          ctx.fillText(`(${slice.percentage}%)`, 0, 16);
+          if (!hidePercentages && slice.arcSpan >= 28) {
+            ctx.font = 'bold 11px sans-serif';
+            ctx.fillStyle = '#FFE57F';
+            ctx.shadowBlur = 4;
+            ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
+            ctx.fillText(`(${slice.percentage}%)`, 0, 16);
+          }
         }
 
         ctx.restore();
@@ -442,28 +470,16 @@ export const WheelCanvas: React.FC<WheelCanvasProps> = ({
     ctx.strokeStyle = '#FFF';
     ctx.stroke();
 
-    ctx.restore();
-    ctx.fillStyle = pointerGrad;
-    ctx.fill();
-
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = '#FFFFFF';
-    ctx.stroke();
-
-    // Top needle center pin
-    ctx.beginPath();
-    ctx.arc(centerX, pointerTopY + 2, 4, 0, 2 * Math.PI);
-    ctx.fillStyle = '#FFEAA7';
-    ctx.fill();
-
-    ctx.restore();
-
-    ctx.restore();
-  }, [slices, size, logoImage, gameTitle]);
+    ctx.restore(); // Restore pointer save
+    ctx.restore(); // Restore root dpr save
+  }, [slices, size, logoImage, gameTitle, hidePercentages, emptyMessage]);
 
   // RequestAnimationFrame Animation Loop
   useEffect(() => {
     let animId: number;
+
+    // Immediate initial draw so first paint is instant
+    drawWheel(currentAngleRef.current, ledPhaseRef.current);
 
     const animate = () => {
       ledPhaseRef.current += 0.05;
@@ -477,12 +493,16 @@ export const WheelCanvas: React.FC<WheelCanvasProps> = ({
         const eased = 1 - Math.pow(1 - progress, 3);
         const newAngle = startAngle + (targetAngle - startAngle) * eased;
 
-        // Detect peg crossing
+        // Detect peg crossing with 28ms throttle for dense 40-50 slice wheels
         const sliceAngles = calculateSliceAngles(slices);
         const didCross = detectPegCrossings(currentAngleRef.current, newAngle, sliceAngles);
         if (didCross && onPegTick) {
-          const speedFactor = (1 - progress) * 2 + 0.5;
-          onPegTick(speedFactor);
+          const nowMs = Date.now();
+          if (nowMs - lastPegTickTimeRef.current >= 28) {
+            lastPegTickTimeRef.current = nowMs;
+            const speedFactor = (1 - progress) * 2 + 0.5;
+            onPegTick(speedFactor);
+          }
         }
 
         currentAngleRef.current = newAngle;
@@ -509,7 +529,7 @@ export const WheelCanvas: React.FC<WheelCanvasProps> = ({
 
     animId = requestAnimationFrame(animate);
     return () => cancelAnimationFrame(animId);
-  }, [spinData, slices, drawWheel, onPegTick, onSpinComplete]);
+  }, [status, spinData, slices, drawWheel, onPegTick, onSpinComplete]);
 
   return (
     <div className="relative flex items-center justify-center">

@@ -56,6 +56,14 @@ export function useSoundEngine() {
     engine.playFanfare();
   }, [engine]);
 
+  const playEliminationSfx = useCallback(() => {
+    engine.playEliminationSfx();
+  }, [engine]);
+
+  const playFinalRoundAlert = useCallback(() => {
+    engine.playFinalRoundAlert();
+  }, [engine]);
+
   return {
     isReady,
     isMuted,
@@ -69,5 +77,7 @@ export function useSoundEngine() {
     playPegTick,
     playCountdownBeep,
     playFanfare,
+    playEliminationSfx,
+    playFinalRoundAlert,
   };
 }

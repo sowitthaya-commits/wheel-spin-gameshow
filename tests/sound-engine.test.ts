@@ -92,4 +92,24 @@ describe('Web Audio Synthesized Sound Engine', () => {
     soundEngine.stopBGM();
     expect(soundEngine.isBGMPlaying()).toBe(false);
   });
+
+  it('plays elimination SFX and final round alert when unlocked and respects mute', async () => {
+    await soundEngine.unlockAudio();
+    const ctxInstance = (window.AudioContext as unknown as ReturnType<typeof vi.fn>).mock.results[0].value;
+    ctxInstance.createOscillator.mockClear();
+
+    soundEngine.playEliminationSfx();
+    expect(ctxInstance.createOscillator).toHaveBeenCalledTimes(2);
+
+    ctxInstance.createOscillator.mockClear();
+    soundEngine.playFinalRoundAlert();
+    expect(ctxInstance.createOscillator).toHaveBeenCalledTimes(4);
+
+    // Muted should not create oscillators
+    soundEngine.setMuted(true);
+    ctxInstance.createOscillator.mockClear();
+    soundEngine.playEliminationSfx();
+    soundEngine.playFinalRoundAlert();
+    expect(ctxInstance.createOscillator).not.toHaveBeenCalled();
+  });
 });

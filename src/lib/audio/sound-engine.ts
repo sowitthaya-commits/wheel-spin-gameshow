@@ -163,6 +163,71 @@ export class SoundEngine {
   }
 
   /**
+   * Elimination Strike-Through SFX (short descending dual-tone thud/buzz ~0.28s)
+   */
+  public playEliminationSfx(): void {
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+
+    const now = this.ctx.currentTime;
+    const tones: Array<{ type: OscillatorType; startFreq: number; endFreq: number; peak: number }> = [
+      { type: 'sawtooth', startFreq: 320, endFreq: 110, peak: 0.25 },
+      { type: 'triangle', startFreq: 210, endFreq: 85, peak: 0.35 },
+    ];
+
+    tones.forEach(tone => {
+      if (!this.ctx || !this.sfxGain) return;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+
+      osc.type = tone.type;
+      osc.frequency.setValueAtTime(tone.startFreq, now);
+      osc.frequency.exponentialRampToValueAtTime(tone.endFreq, now + 0.26);
+
+      gain.gain.setValueAtTime(tone.peak, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+
+      osc.connect(gain);
+      gain.connect(this.sfxGain);
+
+      osc.start(now);
+      osc.stop(now + 0.3);
+    });
+  }
+
+  /**
+   * Dramatic Rising Chime for Final Winning Round (A4 -> C#5 -> E5 -> A5)
+   */
+  public playFinalRoundAlert(): void {
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+
+    const now = this.ctx.currentTime;
+    const notes = [
+      { f: 440.0, time: 0.0, dur: 0.14 },
+      { f: 554.37, time: 0.09, dur: 0.14 },
+      { f: 659.25, time: 0.18, dur: 0.16 },
+      { f: 880.0, time: 0.27, dur: 0.35 },
+    ];
+
+    notes.forEach(note => {
+      if (!this.ctx || !this.sfxGain) return;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(note.f, now + note.time);
+
+      gain.gain.setValueAtTime(0.32, now + note.time);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + note.time + note.dur);
+
+      osc.connect(gain);
+      gain.connect(this.sfxGain);
+
+      osc.start(now + note.time);
+      osc.stop(now + note.time + note.dur + 0.04);
+    });
+  }
+
+  /**
    * Synthesized Background Music (BGM)
    */
   public startBGM(trackId: string = 'arcade_gold'): void {
