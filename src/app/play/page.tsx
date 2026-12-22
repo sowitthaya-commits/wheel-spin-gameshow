@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation';
 import { useGameSync } from '../../hooks/useGameSync';
 import { PlayerSelector } from '../../components/player/PlayerSelector';
 import { SpinButton } from '../../components/player/SpinButton';
-import { Sparkles, Trophy, Tv, Radio } from 'lucide-react';
+import { Sparkles, Trophy, Tv, Radio, Gift } from 'lucide-react';
 
 export default function PlayerPage() {
   const {
@@ -69,12 +69,14 @@ export default function PlayerPage() {
     }
   };
 
+  const isRaffleMode = config.activeMode === 'RAFFLE';
+
   // When the wheel starts spinning (for anyone in the game), automatically redirect everyone to the stage screen
   useEffect(() => {
-    if (gameState.status === 'SPINNING') {
+    if (!isRaffleMode && gameState.status === 'SPINNING') {
       router.push('/');
     }
-  }, [gameState.status, router]);
+  }, [isRaffleMode, gameState.status, router]);
 
   // Remaining time calculation
   const isPaused = Boolean(gameState.isPaused && (gameState.remainingSecWhenPaused ?? 0) > 0);
@@ -89,6 +91,32 @@ export default function PlayerPage() {
         <div className="flex flex-col items-center gap-4 animate-pulse">
           <div className="h-12 w-12 rounded-full border-4 border-gold border-t-transparent animate-spin" />
           <p className="text-gold font-bold text-sm tracking-wider">กำลังโหลดข้อมูลเกม...</p>
+        </div>
+      </main>
+    );
+  }
+
+  if (isRaffleMode) {
+    return (
+      <main className="flex min-h-dvh flex-col items-center justify-center p-6 max-w-md mx-auto text-center select-none">
+        <div className="fixed inset-0 bg-radial-at-c from-stage-purple/40 via-stage-bg to-stage-dark pointer-events-none -z-10" />
+        <div className="w-full rounded-3xl border border-gold/40 bg-stage-card/90 p-8 shadow-2xl backdrop-blur-xl flex flex-col items-center gap-4">
+          <div className="flex h-16 w-16 items-center justify-center rounded-full bg-gold/20 border border-gold/40 text-gold animate-pulse">
+            <Gift className="h-9 w-9" />
+          </div>
+          <h1 className="text-xl font-black text-gold-light">
+            กำลังอยู่ในช่วงจับฉลากรางวัลพิเศษ
+          </h1>
+          <p className="text-sm text-white/75 leading-relaxed">
+            รอบนี้ควบคุมโดยทีมงาน — สามารถรับชมการลุ้นรางวัลได้ที่หน้าจอหลัก เมื่อกลับมาโหมดวงล้อเดิมหน้านี้จะเปิดใช้งานให้อัตโนมัติครับ
+          </p>
+          <Link
+            href="/"
+            className="mt-2 inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-gold-dark via-gold to-gold-light px-6 py-3 text-sm font-black text-stage-dark shadow-lg hover:brightness-110 transition"
+          >
+            <Tv className="h-4 w-4" />
+            <span>ดูจอแสดงผลหลัก (Stage Screen)</span>
+          </Link>
         </div>
       </main>
     );

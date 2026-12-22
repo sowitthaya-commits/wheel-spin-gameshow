@@ -9,6 +9,7 @@ import { TimerDisplay } from '../components/stage/TimerDisplay';
 import { AudioControls } from '../components/stage/AudioControls';
 import { WheelCanvas } from '../components/wheel/WheelCanvas';
 import { WinnerModal } from '../components/wheel/WinnerModal';
+import { RaffleStageView } from '../components/raffle/RaffleStageView';
 import { Smartphone, Shield } from 'lucide-react';
 
 export default function StagePage() {
@@ -17,11 +18,16 @@ export default function StagePage() {
     gameState,
     slices,
     players,
+    rafflePrizes,
+    raffleState,
     triggerSpin,
     completeSpin,
-    updateGameState,
+    completeRaffleSpin,
+    advanceRaffleFromElimination,
     isReady = true,
   } = useGameSync();
+
+  const activeMode = config.activeMode || 'WHEEL';
 
   const { playPegTick, playCountdownBeep, playFanfare } = useSoundEngine();
 
@@ -41,11 +47,11 @@ export default function StagePage() {
   const activePlayer = players.find(p => p.id === gameState.activePlayerId);
   const activePlayerName = activePlayer ? activePlayer.name : 'ยังไม่ได้เลือก';
 
-  // Timer calculation loop
+  // Timer calculation loop (only runs in WHEEL mode)
   useEffect(() => {
-    if (gameState.status !== 'COUNTDOWN') {
+    if (activeMode !== 'WHEEL' || gameState.status !== 'COUNTDOWN') {
       hasTriggeredAutoSpinRef.current = false;
-      if (gameState.status === 'IDLE') {
+      if (activeMode === 'WHEEL' && gameState.status === 'IDLE') {
         setRemainingSec(gameState.remainingSecWhenPaused || config.timerDurationSec || 60);
       }
       return;
@@ -81,6 +87,7 @@ export default function StagePage() {
 
     return () => clearInterval(interval);
   }, [
+    activeMode,
     gameState.status,
     gameState.timerEndTimestamp,
     gameState.isHoldManual,
@@ -151,44 +158,57 @@ export default function StagePage() {
       <div className="absolute -top-24 left-1/2 -translate-x-1/2 h-80 w-[900px] rounded-full bg-gold/15 blur-[100px] pointer-events-none" />
       <div className="absolute bottom-0 left-1/3 h-72 w-72 rounded-full bg-amber-600/10 blur-[80px] pointer-events-none" />
 
-      {/* Header */}
-      <StageHeader
-        gameTitle={config.gameTitle}
-        logoUrl={config.logoUrl}
-        activePlayerName={activePlayerName}
-      />
-
-      {/* Timer & Status Bar */}
-      <div className="my-2 flex flex-col items-center z-10">
-        <TimerDisplay
-          remainingSec={remainingSec}
-          status={gameState.status}
-          isHoldManual={gameState.isHoldManual}
-          isPaused={Boolean(gameState.isPaused)}
-        />
-      </div>
-
-      {/* Wheel Canvas Section */}
-      <div className="my-auto flex items-center justify-center z-10 py-2">
-        <WheelCanvas
-          slices={slices}
-          spinData={gameState.spinData}
-          status={gameState.status}
-          logoUrl={config.logoUrl}
+      {activeMode === 'RAFFLE' ? (
+        <RaffleStageView
           gameTitle={config.gameTitle}
-          onPegTick={playPegTick}
-          onSpinComplete={handleSpinComplete}
-          size={560}
+          logoUrl={config.logoUrl}
+          prizes={rafflePrizes}
+          raffleState={raffleState}
+          onCompleteSpin={completeRaffleSpin}
+          onAdvanceFromElimination={advanceRaffleFromElimination}
         />
-      </div>
+      ) : (
+        <>
+          {/* Header */}
+          <StageHeader
+            gameTitle={config.gameTitle}
+            logoUrl={config.logoUrl}
+            activePlayerName={activePlayerName}
+          />
 
-      {/* Winner Celebration Modal */}
-      <WinnerModal
-        isOpen={isWinnerModalOpen && !isAlreadyDismissed && gameState.status === 'RESULT'}
-        playerName={gameState.spinData?.playerName || activePlayerName}
-        prizeLabel={gameState.spinData?.winningLabel || 'รางวัล'}
-        onClose={handleCloseWinnerModal}
-      />
+          {/* Timer & Status Bar */}
+          <div className="my-2 flex flex-col items-center z-10">
+            <TimerDisplay
+              remainingSec={remainingSec}
+              status={gameState.status}
+              isHoldManual={gameState.isHoldManual}
+              isPaused={Boolean(gameState.isPaused)}
+            />
+          </div>
+
+          {/* Wheel Canvas Section */}
+          <div className="my-auto flex items-center justify-center z-10 py-2">
+            <WheelCanvas
+              slices={slices}
+              spinData={gameState.spinData}
+              status={gameState.status}
+              logoUrl={config.logoUrl}
+              gameTitle={config.gameTitle}
+              onPegTick={playPegTick}
+              onSpinComplete={handleSpinComplete}
+              size={560}
+            />
+          </div>
+
+          {/* Winner Celebration Modal */}
+          <WinnerModal
+            isOpen={isWinnerModalOpen && !isAlreadyDismissed && gameState.status === 'RESULT'}
+            playerName={gameState.spinData?.playerName || activePlayerName}
+            prizeLabel={gameState.spinData?.winningLabel || 'รางวัล'}
+            onClose={handleCloseWinnerModal}
+          />
+        </>
+      )}
 
       {/* Floating Audio Controls */}
       <AudioControls />
