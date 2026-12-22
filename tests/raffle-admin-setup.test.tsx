@@ -72,4 +72,76 @@ describe('Admin Raffle Setup & History Tabs', () => {
     expect(getByText('คุณสมหญิง')).toBeDefined();
     expect(getByRole('button', { name: /Export CSV/i })).toBeDefined();
   });
+
+  it('commits prize name edits on blur rather than every keystroke', () => {
+    const onUpdatePrizes = vi.fn();
+    const { getByDisplayValue } = render(
+      <RaffleSetupTab prizes={samplePrizes} onUpdatePrizes={onUpdatePrizes} />
+    );
+
+    const nameInput = getByDisplayValue('รางวัลที่ 1');
+    fireEvent.change(nameInput, { target: { value: 'รางวัลใหญ่พิเศษ' } });
+    expect(onUpdatePrizes).not.toHaveBeenCalled();
+
+    fireEvent.blur(nameInput);
+    expect(onUpdatePrizes).toHaveBeenCalledTimes(1);
+    expect(onUpdatePrizes.mock.calls[0][0][0].name).toBe('รางวัลใหญ่พิเศษ');
+  });
+
+  it('clears winner & prunes cross-prize disqualifications on clear/delete and blocks deleting active locked prize', () => {
+    const prizesWithWinner: RafflePrize[] = [
+      {
+        ...samplePrizes[0],
+        id: 'rp1',
+        name: 'รางวัลที่ 1',
+        winner: { entryId: 'e1', name: 'คุณสมชาย', round: 1, wonAt: Date.now() },
+        winnerRemovedFromOthers: true,
+        disqualifiedEntries: [],
+      },
+      {
+        ...samplePrizes[0],
+        id: 'rp2',
+        name: 'รางวัลที่ 2',
+        winner: null,
+        disqualifiedEntries: [{ entryId: 'e1', byPrizeId: 'rp1', byPrizeName: 'รางวัลที่ 1' }],
+      },
+    ];
+
+    const onUpdatePrizes = vi.fn();
+    const origConfirm = window.confirm;
+    window.confirm = vi.fn(() => true);
+
+    try {
+      const { getByRole, rerender } = render(
+        <RaffleSetupTab
+          prizes={prizesWithWinner}
+          activePrizeId="rp1"
+          isStageSwitchLocked={true}
+          onUpdatePrizes={onUpdatePrizes}
+        />
+      );
+
+      // Delete button must be disabled while active prize is running/locked
+      const deleteBtn = getByRole('button', { name: /ลบรางวัลนี้/i }) as HTMLButtonElement;
+      expect(deleteBtn.disabled).toBe(true);
+
+      // When unlocked, deleting rp1 must also prune rp2's disqualification referencing rp1
+      rerender(
+        <RaffleSetupTab
+          prizes={prizesWithWinner}
+          activePrizeId="rp1"
+          isStageSwitchLocked={false}
+          onUpdatePrizes={onUpdatePrizes}
+        />
+      );
+      fireEvent.click(getByRole('button', { name: /ลบรางวัลนี้/i }));
+      expect(onUpdatePrizes).toHaveBeenCalledTimes(1);
+      const afterDelete = onUpdatePrizes.mock.calls[0][0] as RafflePrize[];
+      expect(afterDelete).toHaveLength(1);
+      expect(afterDelete[0].id).toBe('rp2');
+      expect(afterDelete[0].disqualifiedEntries).toEqual([]);
+    } finally {
+      window.confirm = origConfirm;
+    }
+  });
 });

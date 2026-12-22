@@ -50,6 +50,7 @@ export default function AdminPage() {
     triggerSpin,
     resetStats,
     updateRafflePrizes,
+    updateRaffleState,
     triggerRaffleSpin,
     completeRaffleSpin,
     advanceRaffleFromElimination,
@@ -523,7 +524,18 @@ export default function AdminPage() {
             {raffleTab === 'raffle_setup' && (
               <RaffleSetupTab
                 prizes={rafflePrizes}
+                activePrizeId={raffleState.activePrizeId}
+                isStageSwitchLocked={isStageSwitchLocked}
                 onUpdatePrizes={updateRafflePrizes}
+                onResetActivePrizeState={() =>
+                  updateRaffleState({
+                    status: 'IDLE',
+                    currentRound: 0,
+                    pauseRequested: false,
+                    spinData: null,
+                    lastEliminated: null,
+                  })
+                }
               />
             )}
 

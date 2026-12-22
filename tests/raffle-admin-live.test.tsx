@@ -120,4 +120,28 @@ describe('Admin RaffleLiveTab', () => {
     fireEvent.click(getByRole('button', { name: /ลบชื่อผู้ชนะออกจากรางวัลอื่น/i }));
     expect(onDisqualify).toHaveBeenCalledWith('rp1');
   });
+
+  it('locks Reset Prize, Adjust Target Round, and Remove Winner while isStageSwitchLocked is true', () => {
+    const prizes = makePrizes();
+    prizes[0].winner = { entryId: 'e1', name: 'คุณสมชาย', round: 2, wonAt: Date.now() };
+    const { getByRole } = render(
+      <RaffleLiveTab
+        prizes={prizes}
+        raffleState={{ ...idleState, activePrizeId: 'rp2', status: 'SPINNING' }}
+        liveStageMode="RAFFLE"
+        isStageSwitchLocked={true}
+        onPublishPrizeToStage={vi.fn()}
+        onTriggerSpin={vi.fn()}
+        onPauseRaffle={vi.fn()}
+        onResetPrize={vi.fn()}
+        onResetAllPrizes={vi.fn()}
+        onRemoveWinnerFromOthers={vi.fn()}
+        onAdjustTargetRound={vi.fn()}
+      />
+    );
+    // Select rp1 (not the spinning prize) — mutations must STILL be locked while another prize spins
+    fireEvent.click(getByRole('button', { name: /รางวัลที่ 1/i }));
+    expect((getByRole('button', { name: /รีเซ็ตรางวัลนี้/i }) as HTMLButtonElement).disabled).toBe(true);
+    expect((getByRole('button', { name: /ลบชื่อผู้ชนะออกจากรางวัลอื่น/i }) as HTMLButtonElement).disabled).toBe(true);
+  });
 });

@@ -90,4 +90,38 @@ describe('Raffle Math & Utilities', () => {
     Object.defineProperty(oversized, 'size', { value: MAX_IMAGE_FILE_BYTES + 1 });
     await expect(compressImageToBase64(oversized)).rejects.toThrow();
   });
+
+  it('decodes UTF-8 Thai CSV files without BOM cleanly without mojibake', () => {
+    const csvText = 'ชื่อ-นามสกุล\nคุณสมชาย\nคุณสมหญิง\n';
+    const bytes = new TextEncoder().encode(csvText);
+    const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+
+    const { rawRows, detectedHeader } = parseExcelBuffer(buffer, 'participants.csv');
+    expect(detectedHeader).toBe(true);
+    expect(rawRows).toEqual(['ชื่อ-นามสกุล', 'คุณสมชาย', 'คุณสมหญิง']);
+  });
+
+  it('rejects compressImageToBase64 instead of silently returning raw uncompressed Base64 when canvas fails', async () => {
+    const origImage = globalThis.Image;
+    const origGetContext = HTMLCanvasElement.prototype.getContext;
+    // @ts-expect-error mock Image load in jsdom
+    globalThis.Image = class {
+      naturalWidth = 1000;
+      naturalHeight = 1000;
+      onload: (() => void) | null = null;
+      set src(_v: string) {
+        setTimeout(() => this.onload && this.onload(), 0);
+      }
+    };
+    // @ts-expect-error force null 2d context
+    HTMLCanvasElement.prototype.getContext = () => null;
+
+    try {
+      const file = new File([new Uint8Array([1, 2, 3])], 'photo.png', { type: 'image/png' });
+      await expect(compressImageToBase64(file)).rejects.toThrow(/บีบอัดรูป/);
+    } finally {
+      globalThis.Image = origImage;
+      HTMLCanvasElement.prototype.getContext = origGetContext;
+    }
+  });
 });

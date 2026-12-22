@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { RafflePrize, RaffleEntry } from '../../../types/game';
 import { parseExcelBuffer, parseUniqueNames } from '../../../lib/excel-import';
 import { compressImageToBase64 } from '../../../lib/image-utils';
@@ -22,7 +22,10 @@ import {
 
 interface RaffleSetupTabProps {
   prizes: RafflePrize[];
+  activePrizeId?: string;
+  isStageSwitchLocked?: boolean;
   onUpdatePrizes: (prizes: RafflePrize[]) => Promise<void> | void;
+  onResetActivePrizeState?: () => Promise<void> | void;
 }
 
 interface PendingImport {
@@ -33,7 +36,10 @@ interface PendingImport {
 
 export const RaffleSetupTab: React.FC<RaffleSetupTabProps> = ({
   prizes,
+  activePrizeId,
+  isStageSwitchLocked = false,
   onUpdatePrizes,
+  onResetActivePrizeState,
 }) => {
   const [selectedPrizeId, setSelectedPrizeId] = useState<string>(prizes[0]?.id || '');
   const [manualInput, setManualInput] = useState<string>('');
@@ -46,6 +52,44 @@ export const RaffleSetupTab: React.FC<RaffleSetupTabProps> = ({
   const selectedPrize = useMemo(
     () => prizes.find(p => p.id === selectedPrizeId) || prizes[0] || null,
     [prizes, selectedPrizeId]
+  );
+
+  // Local draft inputs saved onBlur to avoid whole-array Firebase writes on every keystroke
+  const [draftName, setDraftName] = useState<string>(selectedPrize?.name || '');
+  const [draftImageUrl, setDraftImageUrl] = useState<string>(selectedPrize?.imageUrl || '');
+  const [draftTargetRound, setDraftTargetRound] = useState<string>(
+    String(selectedPrize?.targetRound ?? 10)
+  );
+  const [draftSpinDur, setDraftSpinDur] = useState<string>(
+    String(selectedPrize?.spinDurationSec ?? 4)
+  );
+  const [draftFinalDur, setDraftFinalDur] = useState<string>(
+    String(selectedPrize?.finalSpinDurationSec ?? 6)
+  );
+  const [draftElimPause, setDraftElimPause] = useState<string>(
+    String(selectedPrize?.elimPauseSec ?? 2.5)
+  );
+
+  useEffect(() => {
+    if (!selectedPrize) return;
+    setDraftName(selectedPrize.name);
+    setDraftImageUrl(selectedPrize.imageUrl || '');
+    setDraftTargetRound(String(selectedPrize.targetRound));
+    setDraftSpinDur(String(selectedPrize.spinDurationSec));
+    setDraftFinalDur(String(selectedPrize.finalSpinDurationSec));
+    setDraftElimPause(String(selectedPrize.elimPauseSec));
+  }, [
+    selectedPrize?.id,
+    selectedPrize?.name,
+    selectedPrize?.imageUrl,
+    selectedPrize?.targetRound,
+    selectedPrize?.spinDurationSec,
+    selectedPrize?.finalSpinDurationSec,
+    selectedPrize?.elimPauseSec,
+  ]);
+
+  const isSelectedLockedForDestructiveEdit = Boolean(
+    isStageSwitchLocked && selectedPrize && selectedPrize.id === activePrizeId
   );
 
   const updateSelectedPrize = (updater: (prize: RafflePrize) => RafflePrize) => {
@@ -75,6 +119,9 @@ export const RaffleSetupTab: React.FC<RaffleSetupTabProps> = ({
   };
 
   const handleDeletePrize = (id: string) => {
+    if (isStageSwitchLocked && id === activePrizeId) {
+      return;
+    }
     if (prizes.length <= 1) {
       alert('ต้องมีอย่างน้อย 1 รางวัลในระบบจับฉลาก');
       return;
@@ -82,10 +129,19 @@ export const RaffleSetupTab: React.FC<RaffleSetupTabProps> = ({
     if (typeof window !== 'undefined' && !window.confirm('ยืนยันลบรางวัลนี้และรายชื่อทั้งหมดในรางวัลนี้?')) {
       return;
     }
-    const remaining = prizes.filter(p => p.id !== id);
+    // Prune any orphaned cross-prize disqualifications referencing the deleted prize
+    const remaining = prizes
+      .filter(p => p.id !== id)
+      .map(p => ({
+        ...p,
+        disqualifiedEntries: (p.disqualifiedEntries || []).filter(d => d.byPrizeId !== id),
+      }));
     onUpdatePrizes(remaining);
     if (selectedPrize?.id === id) {
       setSelectedPrizeId(remaining[0]?.id || '');
+    }
+    if (id === activePrizeId) {
+      onResetActivePrizeState?.();
     }
   };
 
@@ -114,7 +170,7 @@ export const RaffleSetupTab: React.FC<RaffleSetupTabProps> = ({
     setImportError('');
     try {
       const buffer = await file.arrayBuffer();
-      const { rawRows, detectedHeader } = parseExcelBuffer(buffer);
+      const { rawRows, detectedHeader } = parseExcelBuffer(buffer, file.name);
       if (rawRows.length === 0) {
         setImportError('ไม่พบรายชื่อในคอลัมน์แรกของไฟล์นี้');
         return;
@@ -138,16 +194,32 @@ export const RaffleSetupTab: React.FC<RaffleSetupTabProps> = ({
     if (!selectedPrize || !importPreview) return;
 
     if (mode === 'replace') {
+      if (isSelectedLockedForDestructiveEdit) return;
       const nextEntries: RaffleEntry[] = importPreview.names.map((name, idx) => ({
         id: `ent_${Date.now()}_${idx}`,
         name,
       }));
-      updateSelectedPrize(p => ({
-        ...p,
-        entries: nextEntries,
-        eliminatedIds: [],
-        disqualifiedEntries: [],
-      }));
+      const targetId = selectedPrize.id;
+      const updated = prizes.map(p => {
+        if (p.id === targetId) {
+          return {
+            ...p,
+            entries: nextEntries,
+            eliminatedIds: [],
+            disqualifiedEntries: [],
+            winner: null,
+            winnerRemovedFromOthers: false,
+          };
+        }
+        return {
+          ...p,
+          disqualifiedEntries: (p.disqualifiedEntries || []).filter(d => d.byPrizeId !== targetId),
+        };
+      });
+      onUpdatePrizes(updated);
+      if (targetId === activePrizeId) {
+        onResetActivePrizeState?.();
+      }
     } else {
       const existingKeys = new Set(selectedPrize.entries.map(e => normalizeParticipantName(e.name)));
       const toAdd: RaffleEntry[] = [];
@@ -202,16 +274,31 @@ export const RaffleSetupTab: React.FC<RaffleSetupTabProps> = ({
   };
 
   const handleClearEntries = () => {
-    if (!selectedPrize || selectedPrize.entries.length === 0) return;
-    if (typeof window !== 'undefined' && !window.confirm('ยืนยันล้างรายชื่อทั้งหมดในรางวัลนี้?')) {
+    if (!selectedPrize || selectedPrize.entries.length === 0 || isSelectedLockedForDestructiveEdit) return;
+    if (typeof window !== 'undefined' && !window.confirm('ยืนยันล้างรายชื่อทั้งหมดและผลจับรางวัลของรางวัลนี้?')) {
       return;
     }
-    updateSelectedPrize(p => ({
-      ...p,
-      entries: [],
-      eliminatedIds: [],
-      disqualifiedEntries: [],
-    }));
+    const targetId = selectedPrize.id;
+    const updated = prizes.map(p => {
+      if (p.id === targetId) {
+        return {
+          ...p,
+          entries: [],
+          eliminatedIds: [],
+          disqualifiedEntries: [],
+          winner: null,
+          winnerRemovedFromOthers: false,
+        };
+      }
+      return {
+        ...p,
+        disqualifiedEntries: (p.disqualifiedEntries || []).filter(d => d.byPrizeId !== targetId),
+      };
+    });
+    onUpdatePrizes(updated);
+    if (targetId === activePrizeId) {
+      onResetActivePrizeState?.();
+    }
   };
 
   const filteredEntries = useMemo(() => {
@@ -298,7 +385,9 @@ export const RaffleSetupTab: React.FC<RaffleSetupTabProps> = ({
               </div>
               <button
                 onClick={() => handleDeletePrize(selectedPrize.id)}
-                className="flex items-center gap-1 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-1.5 text-xs font-bold text-red-400 hover:bg-red-500/20 transition"
+                disabled={isSelectedLockedForDestructiveEdit}
+                title={isSelectedLockedForDestructiveEdit ? 'รอให้การหมุนรางวัลนี้จบก่อน' : undefined}
+                className="flex items-center gap-1 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-1.5 text-xs font-bold text-red-400 hover:bg-red-500/20 disabled:opacity-40 disabled:cursor-not-allowed transition"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 <span>ลบรางวัลนี้</span>
@@ -310,8 +399,13 @@ export const RaffleSetupTab: React.FC<RaffleSetupTabProps> = ({
                 <label className="text-xs text-white/70 block mb-1">ชื่อรางวัล:</label>
                 <input
                   type="text"
-                  value={selectedPrize.name}
-                  onChange={e => updateSelectedPrize(p => ({ ...p, name: e.target.value }))}
+                  value={draftName}
+                  onChange={e => setDraftName(e.target.value)}
+                  onBlur={() => {
+                    if (draftName !== selectedPrize.name) {
+                      updateSelectedPrize(p => ({ ...p, name: draftName }));
+                    }
+                  }}
                   placeholder="เช่น รางวัลที่ 1: iPhone 16 Pro"
                   className="w-full rounded-2xl border border-white/20 bg-stage-dark p-3 text-sm font-bold text-white focus:border-gold outline-none"
                 />
@@ -324,8 +418,13 @@ export const RaffleSetupTab: React.FC<RaffleSetupTabProps> = ({
                 <div className="flex gap-2">
                   <input
                     type="text"
-                    value={selectedPrize.imageUrl || ''}
-                    onChange={e => updateSelectedPrize(p => ({ ...p, imageUrl: e.target.value }))}
+                    value={draftImageUrl}
+                    onChange={e => setDraftImageUrl(e.target.value)}
+                    onBlur={() => {
+                      if (draftImageUrl !== (selectedPrize.imageUrl || '')) {
+                        updateSelectedPrize(p => ({ ...p, imageUrl: draftImageUrl }));
+                      }
+                    }}
                     placeholder="https://example.com/prize.png"
                     className="w-full rounded-2xl border border-white/20 bg-stage-dark p-3 text-sm text-white focus:border-gold outline-none"
                   />
@@ -383,13 +482,15 @@ export const RaffleSetupTab: React.FC<RaffleSetupTabProps> = ({
                     type="number"
                     min={1}
                     max={200}
-                    value={selectedPrize.targetRound}
-                    onChange={e =>
-                      updateSelectedPrize(p => ({
-                        ...p,
-                        targetRound: Math.max(1, parseInt(e.target.value, 10) || 1),
-                      }))
-                    }
+                    value={draftTargetRound}
+                    onChange={e => setDraftTargetRound(e.target.value)}
+                    onBlur={() => {
+                      const val = Math.min(200, Math.max(1, parseInt(draftTargetRound, 10) || 1));
+                      setDraftTargetRound(String(val));
+                      if (val !== selectedPrize.targetRound) {
+                        updateSelectedPrize(p => ({ ...p, targetRound: val }));
+                      }
+                    }}
                     className="w-full rounded-xl border border-gold/40 bg-stage-dark p-2.5 text-center text-sm font-black text-gold focus:border-gold outline-none"
                   />
                 </div>
@@ -400,13 +501,15 @@ export const RaffleSetupTab: React.FC<RaffleSetupTabProps> = ({
                     min={1}
                     max={30}
                     step={0.5}
-                    value={selectedPrize.spinDurationSec}
-                    onChange={e =>
-                      updateSelectedPrize(p => ({
-                        ...p,
-                        spinDurationSec: Math.max(1, parseFloat(e.target.value) || 4),
-                      }))
-                    }
+                    value={draftSpinDur}
+                    onChange={e => setDraftSpinDur(e.target.value)}
+                    onBlur={() => {
+                      const val = Math.min(30, Math.max(1, parseFloat(draftSpinDur) || 4));
+                      setDraftSpinDur(String(val));
+                      if (val !== selectedPrize.spinDurationSec) {
+                        updateSelectedPrize(p => ({ ...p, spinDurationSec: val }));
+                      }
+                    }}
                     className="w-full rounded-xl border border-white/20 bg-stage-dark p-2.5 text-center text-sm font-bold text-white focus:border-gold outline-none"
                   />
                 </div>
@@ -417,13 +520,15 @@ export const RaffleSetupTab: React.FC<RaffleSetupTabProps> = ({
                     min={1}
                     max={30}
                     step={0.5}
-                    value={selectedPrize.finalSpinDurationSec}
-                    onChange={e =>
-                      updateSelectedPrize(p => ({
-                        ...p,
-                        finalSpinDurationSec: Math.max(1, parseFloat(e.target.value) || 6),
-                      }))
-                    }
+                    value={draftFinalDur}
+                    onChange={e => setDraftFinalDur(e.target.value)}
+                    onBlur={() => {
+                      const val = Math.min(30, Math.max(1, parseFloat(draftFinalDur) || 6));
+                      setDraftFinalDur(String(val));
+                      if (val !== selectedPrize.finalSpinDurationSec) {
+                        updateSelectedPrize(p => ({ ...p, finalSpinDurationSec: val }));
+                      }
+                    }}
                     className="w-full rounded-xl border border-white/20 bg-stage-dark p-2.5 text-center text-sm font-bold text-white focus:border-gold outline-none"
                   />
                 </div>
@@ -434,13 +539,15 @@ export const RaffleSetupTab: React.FC<RaffleSetupTabProps> = ({
                     min={0.5}
                     max={15}
                     step={0.5}
-                    value={selectedPrize.elimPauseSec}
-                    onChange={e =>
-                      updateSelectedPrize(p => ({
-                        ...p,
-                        elimPauseSec: Math.max(0.5, parseFloat(e.target.value) || 2.5),
-                      }))
-                    }
+                    value={draftElimPause}
+                    onChange={e => setDraftElimPause(e.target.value)}
+                    onBlur={() => {
+                      const val = Math.min(15, Math.max(0.5, parseFloat(draftElimPause) || 2.5));
+                      setDraftElimPause(String(val));
+                      if (val !== selectedPrize.elimPauseSec) {
+                        updateSelectedPrize(p => ({ ...p, elimPauseSec: val }));
+                      }
+                    }}
                     className="w-full rounded-xl border border-white/20 bg-stage-dark p-2.5 text-center text-sm font-bold text-white focus:border-gold outline-none"
                   />
                 </div>

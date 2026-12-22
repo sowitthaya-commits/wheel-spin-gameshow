@@ -481,7 +481,8 @@ export class FirebaseRealtimeAdapter implements RealtimeAdapter {
     let didSucceed = false;
     const stateRef = ref(this.db, 'raffle/state');
 
-    await runTransaction(stateRef, (current: RaffleState | null) => {
+    const txResult = await runTransaction(stateRef, (current: RaffleState | null) => {
+      didSucceed = false;
       const state: RaffleState = current
         ? { ...DEFAULT_RAFFLE_STATE, ...current }
         : { ...DEFAULT_RAFFLE_STATE, activePrizeId: prizeId };
@@ -513,14 +514,15 @@ export class FirebaseRealtimeAdapter implements RealtimeAdapter {
       };
     });
 
-    return didSucceed;
+    return Boolean(txResult?.committed && didSucceed);
   }
 
   async completeRaffleSpin(spinId: string): Promise<void> {
     let committedSpin: RaffleSpinData | null = null;
     const stateRef = ref(this.db, 'raffle/state');
 
-    await runTransaction(stateRef, (current: RaffleState | null) => {
+    const txResult = await runTransaction(stateRef, (current: RaffleState | null) => {
+      committedSpin = null;
       if (!current || current.status !== 'SPINNING' || current.spinData?.spinId !== spinId) {
         return;
       }
@@ -547,10 +549,11 @@ export class FirebaseRealtimeAdapter implements RealtimeAdapter {
       };
     });
 
-    if (!committedSpin) return;
+    if (!txResult?.committed || !committedSpin) return;
     const spin: RaffleSpinData = committedSpin;
-    const prize = this.rafflePrizes.find(p => p.id === spin.prizeId);
-    if (!prize) return;
+    const prizeIndex = this.rafflePrizes.findIndex(p => p.id === spin.prizeId);
+    if (prizeIndex === -1) return;
+    const prize = this.rafflePrizes[prizeIndex];
 
     if (spin.isFinalRound) {
       const winnerRecord = {
@@ -559,13 +562,15 @@ export class FirebaseRealtimeAdapter implements RealtimeAdapter {
         round: spin.round,
         wonAt: Date.now(),
       };
-      const updatedPrizes = this.rafflePrizes.map(p =>
-        p.id === prize.id ? { ...p, winner: winnerRecord } : p
+      this.rafflePrizes = this.rafflePrizes.map((p, i) =>
+        i === prizeIndex ? { ...p, winner: winnerRecord } : p
       );
-      await this.updateRafflePrizes(updatedPrizes);
+      this.saveToStorage('raffle_prizes', this.rafflePrizes);
+      // Targeted child write so finishing this prize never clobbers edits on other prizes
+      await set(ref(this.db, `raffle/prizes/${prizeIndex}/winner`), winnerRecord);
 
       const newLog: RaffleHistoryLog = {
-        id: `rlog_${Date.now()}_${Math.random().toString(36).substring(2, 5)}`,
+        id: spin.spinId,
         prizeId: prize.id,
         prizeName: prize.name,
         winnerName: spin.selectedName,
@@ -573,14 +578,15 @@ export class FirebaseRealtimeAdapter implements RealtimeAdapter {
         winningRound: spin.round,
         timestamp: Date.now(),
       };
-      await set(ref(this.db, `raffle/history/${newLog.id}`), newLog);
+      // Deterministic spinId key ensures defense-in-depth idempotency
+      await set(ref(this.db, `raffle/history/${spin.spinId}`), newLog);
     } else if (!prize.eliminatedIds.includes(spin.selectedEntryId)) {
-      const updatedPrizes = this.rafflePrizes.map(p =>
-        p.id === prize.id
-          ? { ...p, eliminatedIds: [...p.eliminatedIds, spin.selectedEntryId] }
-          : p
+      const nextEliminated = [...prize.eliminatedIds, spin.selectedEntryId];
+      this.rafflePrizes = this.rafflePrizes.map((p, i) =>
+        i === prizeIndex ? { ...p, eliminatedIds: nextEliminated } : p
       );
-      await this.updateRafflePrizes(updatedPrizes);
+      this.saveToStorage('raffle_prizes', this.rafflePrizes);
+      await set(ref(this.db, `raffle/prizes/${prizeIndex}/eliminatedIds`), nextEliminated);
     }
   }
 
@@ -588,7 +594,8 @@ export class FirebaseRealtimeAdapter implements RealtimeAdapter {
     let didAdvance = false;
     const stateRef = ref(this.db, 'raffle/state');
 
-    await runTransaction(stateRef, (current: RaffleState | null) => {
+    const txResult = await runTransaction(stateRef, (current: RaffleState | null) => {
+      didAdvance = false;
       if (
         !current ||
         current.status !== 'ELIMINATING' ||
@@ -621,15 +628,21 @@ export class FirebaseRealtimeAdapter implements RealtimeAdapter {
       };
     });
 
-    return didAdvance;
+    return Boolean(txResult?.committed && didAdvance);
   }
 
   async pauseRaffle(): Promise<void> {
-    if (this.raffleState.status === 'ELIMINATING') {
-      await this.updateRaffleState({ status: 'PAUSED', pauseRequested: false });
-    } else if (this.raffleState.status === 'SPINNING') {
-      await this.updateRaffleState({ pauseRequested: true });
-    }
+    const stateRef = ref(this.db, 'raffle/state');
+    await runTransaction(stateRef, (current: RaffleState | null) => {
+      if (!current) return;
+      if (current.status === 'ELIMINATING') {
+        return { ...current, status: 'PAUSED', pauseRequested: false };
+      }
+      if (current.status === 'SPINNING') {
+        return { ...current, pauseRequested: true };
+      }
+      return;
+    });
   }
 
   async resetRafflePrize(prizeId: string): Promise<void> {

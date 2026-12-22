@@ -60,7 +60,7 @@ export async function compressImageToBase64(
   canvas.height = Math.max(1, targetHeight);
   const ctx = canvas.getContext('2d');
   if (!ctx) {
-    return dataUrl;
+    throw new Error('ไม่สามารถบีบอัดรูปภาพได้ กรุณาลองใช้ไฟล์อื่นหรือวาง URL แทน');
   }
 
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
@@ -75,8 +75,13 @@ export async function compressImageToBase64(
   }
 
   try {
-    return canvas.toDataURL('image/jpeg', quality);
+    const jpeg = canvas.toDataURL('image/jpeg', quality);
+    if (jpeg.startsWith('data:image/jpeg')) {
+      return jpeg;
+    }
   } catch {
-    return dataUrl;
+    // Fall through to error
   }
+
+  throw new Error('ไม่สามารถบีบอัดรูปภาพได้ กรุณาลองใช้ไฟล์อื่นหรือวาง URL แทน');
 }

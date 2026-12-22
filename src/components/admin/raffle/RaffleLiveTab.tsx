@@ -262,7 +262,8 @@ export const RaffleLiveTab: React.FC<RaffleLiveTabProps> = ({
               </div>
               <button
                 onClick={() => onAdjustTargetRound(selectedPrize.id, remainingEntries.length)}
-                className="shrink-0 rounded-xl bg-amber-400 px-4 py-2 text-xs font-black text-stage-dark hover:brightness-110 transition"
+                disabled={isStageSwitchLocked}
+                className="shrink-0 rounded-xl bg-amber-400 px-4 py-2 text-xs font-black text-stage-dark hover:brightness-110 disabled:opacity-40 transition"
               >
                 ปรับรอบตัดสินเป็นรอบที่ {remainingEntries.length}
               </button>
@@ -319,7 +320,7 @@ export const RaffleLiveTab: React.FC<RaffleLiveTabProps> = ({
             {/* Reset Prize */}
             <button
               onClick={handleResetPrizeClick}
-              disabled={isSelectedRunning}
+              disabled={isSelectedRunning || isStageSwitchLocked}
               className="flex items-center justify-center gap-2 rounded-2xl border border-white/20 bg-white/10 py-4 px-5 font-bold text-white hover:bg-white/20 active:scale-95 disabled:opacity-40 transition"
             >
               <RotateCcw className="h-5 w-5" />
@@ -357,9 +358,9 @@ export const RaffleLiveTab: React.FC<RaffleLiveTabProps> = ({
 
               <button
                 onClick={() => onRemoveWinnerFromOthers(selectedPrize.id)}
-                disabled={matchingOtherPrizes.length === 0}
+                disabled={matchingOtherPrizes.length === 0 || isStageSwitchLocked}
                 className={`flex items-center justify-center gap-2 rounded-2xl px-5 py-3 text-sm font-black transition shrink-0 ${
-                  matchingOtherPrizes.length > 0
+                  matchingOtherPrizes.length > 0 && !isStageSwitchLocked
                     ? 'bg-gradient-to-r from-rose-600 to-red-600 text-white shadow-lg hover:brightness-110 active:scale-95'
                     : 'bg-white/10 text-white/40 cursor-not-allowed'
                 }`}

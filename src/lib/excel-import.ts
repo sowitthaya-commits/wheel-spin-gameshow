@@ -55,13 +55,37 @@ export function parseUniqueNames(
 }
 
 /**
- * Parses an `.xlsx`, `.xls`, or `.csv` ArrayBuffer and extracts trimmed non-empty Column A rows.
+ * Detects whether a binary buffer is an Excel container (ZIP for .xlsx or OLE2 for .xls).
  */
-export function parseExcelBuffer(buffer: ArrayBuffer): {
+function isBinaryExcelBuffer(bytes: Uint8Array): boolean {
+  if (bytes.length < 4) return false;
+  // ZIP magic: PK\x03\x04
+  const isZip = bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04;
+  // OLE2 magic: D0 CF 11 E0
+  const isOle = bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11 && bytes[3] === 0xe0;
+  return isZip || isOle;
+}
+
+/**
+ * Parses an `.xlsx`, `.xls`, or `.csv` ArrayBuffer and extracts trimmed non-empty Column A rows.
+ * Properly decodes UTF-8 CSV files (including without BOM) so Thai text never becomes mojibake.
+ */
+export function parseExcelBuffer(
+  buffer: ArrayBuffer,
+  fileName?: string
+): {
   rawRows: string[];
   detectedHeader: boolean;
 } {
-  const workbook = XLSX.read(buffer, { type: 'array' });
+  const bytes = new Uint8Array(buffer);
+  const isCsvFile =
+    Boolean(fileName && fileName.toLowerCase().endsWith('.csv')) ||
+    !isBinaryExcelBuffer(bytes);
+
+  const workbook = isCsvFile
+    ? XLSX.read(new TextDecoder('utf-8').decode(bytes), { type: 'string' })
+    : XLSX.read(buffer, { type: 'array' });
+
   const firstSheetName = workbook.SheetNames[0];
   if (!firstSheetName) {
     return { rawRows: [], detectedHeader: false };
