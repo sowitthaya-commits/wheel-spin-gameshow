@@ -24,7 +24,51 @@ export function normalizeParticipantName(name: string): string {
 }
 
 /**
- * Returns active entries remaining for a prize (excluding eliminated and cross-prize disqualified entries).
+ * Deterministic 32-bit FNV-1a string hash for seeding PRNG across all synced screens.
+ */
+function hashSeed(seed: string): number {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < seed.length; i++) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h || 1;
+}
+
+/**
+ * Mulberry32 deterministic PRNG returning floats in [0, 1).
+ */
+function createSeededRandom(seed: string): () => number {
+  let state = hashSeed(seed);
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Deterministically shuffles RaffleEntry items using Fisher-Yates so every synced screen
+ * (projector, mobile viewer, admin) renders the exact same randomized wheel slice order.
+ */
+export function shuffleRaffleEntries(entries: RaffleEntry[], seed: string): RaffleEntry[] {
+  const result = [...entries];
+  if (result.length <= 1) return result;
+
+  const rand = createSeededRandom(seed || 'default_raffle_seed');
+  for (let i = result.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    const tmp = result[i];
+    result[i] = result[j];
+    result[j] = tmp;
+  }
+  return result;
+}
+
+/**
+ * Returns active entries remaining for a prize in deterministic shuffled wheel order
+ * (excluding eliminated and cross-prize disqualified entries while keeping relative positions stable).
  */
 export function getRemainingRaffleEntries(prize: RafflePrize): RaffleEntry[] {
   const eliminatedSet = new Set(prize.eliminatedIds || []);
@@ -32,7 +76,8 @@ export function getRemainingRaffleEntries(prize: RafflePrize): RaffleEntry[] {
     (prize.disqualifiedEntries || []).map(d => d.entryId)
   );
 
-  return (prize.entries || []).filter(
+  const shuffledAll = shuffleRaffleEntries(prize.entries || [], prize.shuffleSeed || prize.id);
+  return shuffledAll.filter(
     entry => !eliminatedSet.has(entry.id) && !disqualifiedSet.has(entry.id)
   );
 }

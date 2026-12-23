@@ -15,6 +15,7 @@ import {
   CheckCircle2,
   UserX,
   RefreshCw,
+  Shuffle,
 } from 'lucide-react';
 
 interface RaffleLiveTabProps {
@@ -29,6 +30,7 @@ interface RaffleLiveTabProps {
   onResetAllPrizes: () => Promise<void> | void;
   onRemoveWinnerFromOthers: (wonPrizeId: string) => Promise<number> | void;
   onAdjustTargetRound: (prizeId: string, newTargetRound: number) => Promise<void> | void;
+  onShufflePrize?: (prizeId: string) => Promise<void> | void;
 }
 
 export const RaffleLiveTab: React.FC<RaffleLiveTabProps> = ({
@@ -43,6 +45,7 @@ export const RaffleLiveTab: React.FC<RaffleLiveTabProps> = ({
   onResetAllPrizes,
   onRemoveWinnerFromOthers,
   onAdjustTargetRound,
+  onShufflePrize,
 }) => {
   const [selectedPrizeId, setSelectedPrizeId] = useState<string>(
     raffleState.activePrizeId || prizes[0]?.id || ''
@@ -85,18 +88,30 @@ export const RaffleLiveTab: React.FC<RaffleLiveTabProps> = ({
       !isLowEntries
   );
 
+  // Always-visible list of ALL won prizes whose winners still appear in any other unfinished prizes
+  const pendingWinnerDisqualifications = useMemo(() => {
+    return prizes
+      .filter(won => Boolean(won.winner))
+      .map(won => {
+        const winnerKey = normalizeParticipantName(won.winner!.name);
+        const targetPrizes = prizes.filter(other => {
+          if (other.id === won.id || other.winner !== null) return false;
+          const disqIds = new Set((other.disqualifiedEntries || []).map(d => d.entryId));
+          return other.entries.some(
+            e => !disqIds.has(e.id) && normalizeParticipantName(e.name) === winnerKey
+          );
+        });
+        return { wonPrize: won, targetPrizes };
+      })
+      .filter(item => item.targetPrizes.length > 0);
+  }, [prizes]);
+
   // Compute matching unfinished other prizes for the winner of selectedPrize
   const matchingOtherPrizes = useMemo(() => {
     if (!selectedPrize?.winner) return [];
-    const winnerKey = normalizeParticipantName(selectedPrize.winner.name);
-    return prizes.filter(p => {
-      if (p.id === selectedPrize.id || p.winner !== null) return false;
-      const disqIds = new Set((p.disqualifiedEntries || []).map(d => d.entryId));
-      return p.entries.some(
-        e => !disqIds.has(e.id) && normalizeParticipantName(e.name) === winnerKey
-      );
-    });
-  }, [prizes, selectedPrize]);
+    const found = pendingWinnerDisqualifications.find(item => item.wonPrize.id === selectedPrize.id);
+    return found ? found.targetPrizes : [];
+  }, [pendingWinnerDisqualifications, selectedPrize]);
 
   const eliminatedList = useMemo(() => {
     if (!selectedPrize) return [];
@@ -133,6 +148,43 @@ export const RaffleLiveTab: React.FC<RaffleLiveTabProps> = ({
 
   return (
     <div className="flex flex-col gap-6">
+      {/* 0. Always-Visible Cross-Prize Winner Disqualification Banner (Visible regardless of which prize is selected) */}
+      {pendingWinnerDisqualifications.length > 0 && (
+        <div className="rounded-3xl border-2 border-rose-500/70 bg-gradient-to-r from-rose-950/80 via-stage-card to-amber-950/50 p-5 backdrop-blur-md shadow-[0_0_30px_rgba(244,63,94,0.25)]">
+          <div className="flex items-center gap-2 text-rose-300 font-black text-sm uppercase tracking-wider mb-3">
+            <UserMinus className="h-5 w-5 text-rose-400" />
+            <span>ตัดสิทธิ์ผู้ชนะรางวัลที่จับไปแล้วออกจากรางวัลที่เหลือ</span>
+          </div>
+
+          <div className="flex flex-col gap-2.5">
+            {pendingWinnerDisqualifications.map(({ wonPrize, targetPrizes }) => (
+              <div
+                key={wonPrize.id}
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-white/15 bg-black/40 px-4 py-3"
+              >
+                <div className="text-sm">
+                  <span className="font-bold text-gold">{wonPrize.name}</span>
+                  <span className="text-white/60"> — ผู้ชนะ: </span>
+                  <strong className="text-white text-base">{wonPrize.winner!.name}</strong>
+                  <p className="text-xs text-amber-200/90 mt-0.5">
+                    ยังมีชื่ออยู่ใน: {targetPrizes.map(p => p.name).join(', ')}
+                  </p>
+                </div>
+
+                <button
+                  onClick={() => onRemoveWinnerFromOthers(wonPrize.id)}
+                  disabled={isStageSwitchLocked}
+                  className="flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-rose-600 to-red-600 px-4 py-2.5 text-xs font-black text-white shadow-lg hover:brightness-110 active:scale-95 disabled:opacity-40 transition shrink-0"
+                >
+                  <UserMinus className="h-4 w-4" />
+                  <span>ตัดสิทธิ์ {wonPrize.winner!.name} ออกจากรางวัลที่เหลือ</span>
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* 1. Local Prize Selector Cards */}
       <div className="rounded-3xl border border-white/10 bg-stage-card/80 p-6 backdrop-blur-md shadow-xl">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
@@ -238,16 +290,30 @@ export const RaffleLiveTab: React.FC<RaffleLiveTabProps> = ({
               </p>
             </div>
 
-            {!isSelectedLiveOnStage && (
-              <button
-                onClick={() => onPublishPrizeToStage(selectedPrize.id)}
-                disabled={isStageSwitchLocked}
-                className="flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 px-5 py-3 text-sm font-black text-white shadow-lg hover:brightness-110 active:scale-95 disabled:opacity-40 transition"
-              >
-                <Tv className="h-4 w-4" />
-                <span>แสดงรางวัลนี้บนจอใหญ่</span>
-              </button>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {onShufflePrize && !selectedPrize.winner && remainingEntries.length > 1 && (
+                <button
+                  onClick={() => onShufflePrize(selectedPrize.id)}
+                  disabled={isStageSwitchLocked}
+                  title="สุ่มสลับตำแหน่งรายชื่อบนวงล้อใหม่ทันที"
+                  className="flex items-center justify-center gap-1.5 rounded-2xl border border-gold/40 bg-gold/10 px-4 py-3 text-xs font-bold text-gold hover:bg-gold/20 active:scale-95 disabled:opacity-40 transition"
+                >
+                  <Shuffle className="h-4 w-4" />
+                  <span>สลับตำแหน่งวงล้อ</span>
+                </button>
+              )}
+
+              {!isSelectedLiveOnStage && (
+                <button
+                  onClick={() => onPublishPrizeToStage(selectedPrize.id)}
+                  disabled={isStageSwitchLocked}
+                  className="flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 px-5 py-3 text-sm font-black text-white shadow-lg hover:brightness-110 active:scale-95 disabled:opacity-40 transition"
+                >
+                  <Tv className="h-4 w-4" />
+                  <span>แสดงรางวัลนี้บนจอใหญ่</span>
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Low Entries Warning Banner */}

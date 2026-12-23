@@ -106,6 +106,7 @@ export interface RafflePrize {
   elimPauseSec: number;
   winner: RaffleWinner | null;
   winnerRemovedFromOthers?: boolean;
+  shuffleSeed?: string;
 }
 
 export type RaffleStatus = 'IDLE' | 'SPINNING' | 'ELIMINATING' | 'PAUSED' | 'WINNER';

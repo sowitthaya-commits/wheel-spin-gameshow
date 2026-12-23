@@ -58,6 +58,7 @@ function normalizeRafflePrize(raw: Partial<RafflePrize>, idx: number): RafflePri
     elimPauseSec: typeof raw.elimPauseSec === 'number' && raw.elimPauseSec >= 0.5 ? raw.elimPauseSec : 2.5,
     winner: raw.winner || null,
     winnerRemovedFromOthers: Boolean(raw.winnerRemovedFromOthers),
+    shuffleSeed: raw.shuffleSeed || '',
   };
 }
 

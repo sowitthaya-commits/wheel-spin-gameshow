@@ -174,4 +174,38 @@ describe('Admin RaffleLiveTab', () => {
     );
     expect(getByRole('button', { name: /หมุนต่อ \(รอบที่ 3\)/i })).toBeDefined();
   });
+
+  it('shows always-visible winner disqualification banner even when viewing another prize (e.g. Prize 2 after Prize 1 won) and supports Shuffle button', () => {
+    const prizes = makePrizes();
+    prizes[0].winner = { entryId: 'e1', name: 'คุณสมชาย', round: 2, wonAt: Date.now() };
+    const onDisqualify = vi.fn();
+    const onShuffle = vi.fn();
+
+    const { getByRole } = render(
+      <RaffleLiveTab
+        prizes={prizes}
+        raffleState={{ ...idleState, activePrizeId: 'rp2', status: 'IDLE', currentRound: 0 }}
+        liveStageMode="RAFFLE"
+        isStageSwitchLocked={false}
+        onPublishPrizeToStage={vi.fn()}
+        onTriggerSpin={vi.fn()}
+        onPauseRaffle={vi.fn()}
+        onResetPrize={vi.fn()}
+        onResetAllPrizes={vi.fn()}
+        onRemoveWinnerFromOthers={onDisqualify}
+        onAdjustTargetRound={vi.fn()}
+        onShufflePrize={onShuffle}
+      />
+    );
+
+    // Even though rp2 is currently selected (not rp1!), Admin immediately sees the disqualify button for rp1's winner!
+    const quickDisqBtn = getByRole('button', { name: /ตัดสิทธิ์.*คุณสมชาย/i });
+    fireEvent.click(quickDisqBtn);
+    expect(onDisqualify).toHaveBeenCalledWith('rp1');
+
+    // Shuffle button re-shuffles the selected prize wheel
+    const shuffleBtn = getByRole('button', { name: /สลับตำแหน่งวงล้อ/i });
+    fireEvent.click(shuffleBtn);
+    expect(onShuffle).toHaveBeenCalledWith('rp2');
+  });
 });

@@ -179,6 +179,14 @@ export default function AdminPage() {
     await updateRafflePrizes(updated);
   };
 
+  const handleShuffleRafflePrize = async (prizeId: string) => {
+    const newSeed = `shuffle_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const updated = rafflePrizes.map(p =>
+      p.id === prizeId ? { ...p, shuffleSeed: newSeed } : p
+    );
+    await updateRafflePrizes(updated);
+  };
+
   // Backup orchestration timers (+300ms behind Stage) so Raffle auto-chain never stalls even if Stage tab isn't open
   useEffect(() => {
     if (raffleState.status !== 'SPINNING' || !raffleState.spinData) return;
@@ -518,6 +526,7 @@ export default function AdminPage() {
                 onResetAllPrizes={resetAllRafflePrizes}
                 onRemoveWinnerFromOthers={removeWinnerFromOtherPrizes}
                 onAdjustTargetRound={handleAdjustRaffleTargetRound}
+                onShufflePrize={handleShuffleRafflePrize}
               />
             )}
 
@@ -542,6 +551,9 @@ export default function AdminPage() {
             {raffleTab === 'raffle_history' && (
               <RaffleHistoryTab
                 history={raffleHistory}
+                prizes={rafflePrizes}
+                isStageSwitchLocked={isStageSwitchLocked}
+                onRemoveWinnerFromOthers={removeWinnerFromOtherPrizes}
                 onResetHistory={resetRaffleHistory}
               />
             )}

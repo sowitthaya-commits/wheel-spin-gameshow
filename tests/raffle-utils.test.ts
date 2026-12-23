@@ -6,6 +6,7 @@ import {
   entriesToWheelSlices,
   selectRandomRaffleEntry,
   calculateRaffleTargetAngle,
+  shuffleRaffleEntries,
 } from '../src/lib/raffle-math';
 import { detectHeaderRow, parseUniqueNames, parseExcelBuffer } from '../src/lib/excel-import';
 import { compressImageToBase64, MAX_IMAGE_FILE_BYTES } from '../src/lib/image-utils';
@@ -123,5 +124,46 @@ describe('Raffle Math & Utilities', () => {
       globalThis.Image = origImage;
       HTMLCanvasElement.prototype.getContext = origGetContext;
     }
+  });
+
+  it('deterministically shuffles wheel entries away from alphabetical order and keeps relative order after elimination', () => {
+    const sortedEntries = Array.from({ length: 40 }, (_, i) => ({
+      id: `e_${i}`,
+      name: `คน_${String(i + 1).padStart(2, '0')}`,
+    }));
+
+    const shuffledA = shuffleRaffleEntries(sortedEntries, 'seed_1');
+    const shuffledA2 = shuffleRaffleEntries(sortedEntries, 'seed_1');
+    const shuffledB = shuffleRaffleEntries(sortedEntries, 'seed_2');
+
+    expect(shuffledA).toHaveLength(40);
+    // Deterministic for same seed (all screens render identical wheel!)
+    expect(shuffledA.map(e => e.id)).toEqual(shuffledA2.map(e => e.id));
+    // Not in original sorted order
+    expect(shuffledA.map(e => e.id)).not.toEqual(sortedEntries.map(e => e.id));
+    // Different seed yields different permutation
+    expect(shuffledA.map(e => e.id)).not.toEqual(shuffledB.map(e => e.id));
+
+    const prize: RafflePrize = {
+      id: 'rp_shuffle',
+      name: 'Prize',
+      entries: sortedEntries,
+      eliminatedIds: [],
+      disqualifiedEntries: [],
+      targetRound: 10,
+      spinDurationSec: 4,
+      finalSpinDurationSec: 6,
+      elimPauseSec: 2.5,
+      winner: null,
+      shuffleSeed: 'seed_1',
+    };
+
+    const beforeElim = getRemainingRaffleEntries(prize);
+    expect(beforeElim.map(e => e.id)).toEqual(shuffledA.map(e => e.id));
+
+    // Eliminating 1 entry keeps all remaining entries in exact same relative shuffled order
+    const eliminatedId = beforeElim[5].id;
+    const afterElim = getRemainingRaffleEntries({ ...prize, eliminatedIds: [eliminatedId] });
+    expect(afterElim.map(e => e.id)).toEqual(beforeElim.filter(e => e.id !== eliminatedId).map(e => e.id));
   });
 });
