@@ -14,6 +14,7 @@ describe('Raffle Realtime Adapter', () => {
         { id: 'a1', name: 'คุณสมชาย' },
         { id: 'a2', name: 'คุณสมหญิง' },
         { id: 'a3', name: 'คุณอนันต์' },
+        { id: 'a4', name: 'คุณวิชัย' },
       ],
       eliminatedIds: [],
       disqualifiedEntries: [],
@@ -95,6 +96,46 @@ describe('Raffle Realtime Adapter', () => {
     expect(adapterA.getRaffleState().status).toBe('WINNER');
     expect(adapterA.getRafflePrizes()[0].winner?.name).toBe(s3.spinData!.selectedName);
     expect(adapterA.getRaffleHistory()).toHaveLength(1);
+  });
+
+  it('immediately crowns the sole remaining survivor after penultimate elimination without spinning a 1-person wheel', async () => {
+    // 3 entries with targetRound = 3 (last survivor wins)
+    const prizes = makePrizes();
+    prizes[0].entries = [
+      { id: 'x1', name: 'คุณหนึ่ง' },
+      { id: 'x2', name: 'คุณสอง' },
+      { id: 'x3', name: 'คุณสาม' },
+    ];
+    prizes[0].targetRound = 3;
+    await adapterA.updateRafflePrizes(prizes);
+
+    // Round 1 (3 -> 2 left)
+    await adapterA.triggerRaffleSpin('rp1');
+    const s1 = adapterA.getRaffleState();
+    await adapterA.completeRaffleSpin(s1.spinData!.spinId);
+    expect(adapterA.getRaffleState().status).toBe('ELIMINATING');
+
+    // Round 2 (2 -> 1 survivor left!)
+    await adapterA.advanceRaffleFromElimination(s1.spinData!.spinId);
+    const s2 = adapterA.getRaffleState();
+    expect(s2.currentRound).toBe(2);
+    await adapterA.completeRaffleSpin(s2.spinData!.spinId);
+    expect(adapterA.getRaffleState().status).toBe('ELIMINATING');
+
+    const eliminatedIds = adapterA.getRafflePrizes()[0].eliminatedIds;
+    expect(eliminatedIds).toHaveLength(2);
+    const expectedSurvivor = prizes[0].entries.find(e => !eliminatedIds.includes(e.id))!;
+
+    // Advancing after penultimate elimination animation must immediately announce survivor as WINNER (no 1-slice SPINNING!)
+    const didAdvance = await adapterA.advanceRaffleFromElimination(s2.spinData!.spinId);
+    expect(didAdvance).toBe(true);
+    const finalState = adapterA.getRaffleState();
+    expect(finalState.status).toBe('WINNER');
+    expect(finalState.currentRound).toBe(3);
+    expect(adapterA.getRafflePrizes()[0].winner?.entryId).toBe(expectedSurvivor.id);
+    expect(adapterA.getRafflePrizes()[0].winner?.name).toBe(expectedSurvivor.name);
+    expect(adapterA.getRaffleHistory()).toHaveLength(1);
+    expect(adapterA.getRaffleHistory()[0].winnerName).toBe(expectedSurvivor.name);
   });
 
   it('supports pauseRequested during SPINNING and immediate pause during ELIMINATING', async () => {

@@ -328,6 +328,7 @@ export const RaffleStageView: React.FC<RaffleStageViewProps> = ({
         name={raffleState.lastEliminated?.name || ''}
         round={raffleState.lastEliminated?.round || displayRound}
         targetRound={targetRound}
+        isLastSurvivorNext={remainingEntries.length === 1}
       />
 
       {/* Grand Winner Celebration Modal with Large Prize Image */}

@@ -476,14 +476,18 @@ export class FirebaseRealtimeAdapter implements RealtimeAdapter {
   }
 
   async triggerRaffleSpin(prizeId: string): Promise<boolean> {
-    const prize = this.rafflePrizes.find(p => p.id === prizeId);
+    const prizeIndex = this.rafflePrizes.findIndex(p => p.id === prizeId);
+    if (prizeIndex === -1) return false;
+    const prize = this.rafflePrizes[prizeIndex];
     if (!prize || prize.winner) return false;
 
     let didSucceed = false;
+    let directWinnerSpin: RaffleSpinData | null = null;
     const stateRef = ref(this.db, 'raffle/state');
 
     const txResult = await runTransaction(stateRef, (current: RaffleState | null) => {
       didSucceed = false;
+      directWinnerSpin = null;
       const state: RaffleState = current
         ? { ...DEFAULT_RAFFLE_STATE, ...current }
         : { ...DEFAULT_RAFFLE_STATE, activePrizeId: prizeId };
@@ -501,6 +505,38 @@ export class FirebaseRealtimeAdapter implements RealtimeAdapter {
               currentRound: prize.eliminatedIds.length,
             };
 
+      // If resuming mid-draw with only 1 survivor left, crown immediately without a 1-person spin
+      const remaining = getRemainingRaffleEntries(prize);
+      if (effectiveState.currentRound > 0 && remaining.length === 1) {
+        const survivor = remaining[0];
+        const nextRound = effectiveState.currentRound + 1;
+        const winSpinId = `rwin_resume_${Date.now()}`;
+        const angle = effectiveState.spinData?.targetAngle || 0;
+        const winSpin: RaffleSpinData = {
+          spinId: winSpinId,
+          prizeId: prize.id,
+          round: nextRound,
+          targetRound: Math.max(1, prize.targetRound || 1),
+          isFinalRound: true,
+          startAngle: angle,
+          targetAngle: angle,
+          durationMs: 0,
+          startTimestamp: Date.now(),
+          selectedEntryId: survivor.id,
+          selectedName: survivor.name,
+        };
+        didSucceed = true;
+        directWinnerSpin = winSpin;
+        return {
+          activePrizeId: prizeId,
+          status: 'WINNER',
+          currentRound: nextRound,
+          pauseRequested: false,
+          spinData: winSpin,
+          lastEliminated: null,
+        };
+      }
+
       const built = this.buildNextRaffleSpin(prize, effectiveState);
       if (!built) return;
 
@@ -515,7 +551,40 @@ export class FirebaseRealtimeAdapter implements RealtimeAdapter {
       };
     });
 
-    return Boolean(txResult?.committed && didSucceed);
+    const committed = Boolean(txResult?.committed && didSucceed);
+    if (committed && directWinnerSpin) {
+      await this.persistDirectRaffleWinner(prizeIndex, prize, directWinnerSpin);
+    }
+    return committed;
+  }
+
+  private async persistDirectRaffleWinner(
+    prizeIndex: number,
+    prize: RafflePrize,
+    winSpin: RaffleSpinData
+  ): Promise<void> {
+    const winnerRecord = {
+      entryId: winSpin.selectedEntryId,
+      name: winSpin.selectedName,
+      round: winSpin.round,
+      wonAt: Date.now(),
+    };
+    this.rafflePrizes = this.rafflePrizes.map((p, i) =>
+      i === prizeIndex ? { ...p, winner: winnerRecord } : p
+    );
+    this.saveToStorage('raffle_prizes', this.rafflePrizes);
+    await set(ref(this.db, `raffle/prizes/${prizeIndex}/winner`), winnerRecord);
+
+    const newLog: RaffleHistoryLog = {
+      id: winSpin.spinId,
+      prizeId: prize.id,
+      prizeName: prize.name,
+      winnerName: winSpin.selectedName,
+      totalEntries: prize.entries.length,
+      winningRound: winSpin.round,
+      timestamp: Date.now(),
+    };
+    await set(ref(this.db, `raffle/history/${winSpin.spinId}`), newLog);
   }
 
   async completeRaffleSpin(spinId: string): Promise<void> {
@@ -593,10 +662,14 @@ export class FirebaseRealtimeAdapter implements RealtimeAdapter {
 
   async advanceRaffleFromElimination(expectedSpinId: string): Promise<boolean> {
     let didAdvance = false;
+    let directWinnerSpin: RaffleSpinData | null = null;
+    let directPrizeIndex = -1;
     const stateRef = ref(this.db, 'raffle/state');
 
     const txResult = await runTransaction(stateRef, (current: RaffleState | null) => {
       didAdvance = false;
+      directWinnerSpin = null;
+      directPrizeIndex = -1;
       if (
         !current ||
         current.status !== 'ELIMINATING' ||
@@ -605,7 +678,9 @@ export class FirebaseRealtimeAdapter implements RealtimeAdapter {
         return;
       }
 
-      const prize = this.rafflePrizes.find(p => p.id === current.activePrizeId);
+      const prizeIndex = this.rafflePrizes.findIndex(p => p.id === current.activePrizeId);
+      if (prizeIndex === -1) return;
+      const prize = this.rafflePrizes[prizeIndex];
       if (!prize || prize.winner) return;
 
       // Ensure just-eliminated entry is excluded even if prizes listener is a few ms behind
@@ -614,6 +689,39 @@ export class FirebaseRealtimeAdapter implements RealtimeAdapter {
         lastElimId && !prize.eliminatedIds.includes(lastElimId)
           ? { ...prize, eliminatedIds: [...prize.eliminatedIds, lastElimId] }
           : prize;
+
+      const remaining = getRemainingRaffleEntries(prizeWithElim);
+      // If only 1 survivor remains after penultimate elimination, announce them immediately without spinning 1 slice!
+      if (remaining.length === 1) {
+        const survivor = remaining[0];
+        const nextRound = (current.currentRound || 0) + 1;
+        const winSpinId = `rwin_${expectedSpinId}`;
+        const angle = current.spinData?.targetAngle || 0;
+        const winSpin: RaffleSpinData = {
+          spinId: winSpinId,
+          prizeId: prize.id,
+          round: nextRound,
+          targetRound: Math.max(1, prize.targetRound || 1),
+          isFinalRound: true,
+          startAngle: angle,
+          targetAngle: angle,
+          durationMs: 0,
+          startTimestamp: Date.now(),
+          selectedEntryId: survivor.id,
+          selectedName: survivor.name,
+        };
+        didAdvance = true;
+        directWinnerSpin = winSpin;
+        directPrizeIndex = prizeIndex;
+        return {
+          activePrizeId: prize.id,
+          status: 'WINNER',
+          currentRound: nextRound,
+          pauseRequested: false,
+          spinData: winSpin,
+          lastEliminated: null,
+        };
+      }
 
       const built = this.buildNextRaffleSpin(prizeWithElim, current);
       if (!built) return;
@@ -629,7 +737,14 @@ export class FirebaseRealtimeAdapter implements RealtimeAdapter {
       };
     });
 
-    return Boolean(txResult?.committed && didAdvance);
+    const committed = Boolean(txResult?.committed && didAdvance);
+    if (committed && directWinnerSpin && directPrizeIndex >= 0) {
+      const prize = this.rafflePrizes[directPrizeIndex];
+      if (prize) {
+        await this.persistDirectRaffleWinner(directPrizeIndex, prize, directWinnerSpin);
+      }
+    }
+    return committed;
   }
 
   async pauseRaffle(): Promise<void> {

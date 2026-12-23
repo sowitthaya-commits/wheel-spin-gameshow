@@ -441,6 +441,13 @@ export class LocalBroadcastChannelAdapter implements RealtimeAdapter {
             currentRound: prize.eliminatedIds.length,
           };
 
+    // If resuming mid-draw with only 1 survivor remaining, crown them directly without spinning a 1-person wheel
+    const remaining = getRemainingRaffleEntries(prize);
+    if (effectiveState.currentRound > 0 && remaining.length === 1) {
+      await this.crownSoleSurvivor(prize, latestPrizes, effectiveState, remaining[0], `resume_${Date.now()}`);
+      return true;
+    }
+
     const built = this.buildNextRaffleSpin(prize, effectiveState);
     if (!built) return false;
 
@@ -544,6 +551,73 @@ export class LocalBroadcastChannelAdapter implements RealtimeAdapter {
     }
   }
 
+  private async crownSoleSurvivor(
+    prize: RafflePrize,
+    latestPrizes: RafflePrize[],
+    currentState: RaffleState,
+    survivor: { id: string; name: string },
+    sourceId: string
+  ): Promise<void> {
+    const nextRound = (currentState.currentRound || 0) + 1;
+    const winSpinId = `rwin_${sourceId}`;
+    const targetRound = Math.max(1, prize.targetRound || 1);
+    const angle = currentState.spinData?.targetAngle || 0;
+
+    const winnerState: RaffleState = {
+      activePrizeId: prize.id,
+      status: 'WINNER',
+      currentRound: nextRound,
+      pauseRequested: false,
+      spinData: {
+        spinId: winSpinId,
+        prizeId: prize.id,
+        round: nextRound,
+        targetRound,
+        isFinalRound: true,
+        startAngle: angle,
+        targetAngle: angle,
+        durationMs: 0,
+        startTimestamp: Date.now(),
+        selectedEntryId: survivor.id,
+        selectedName: survivor.name,
+      },
+      lastEliminated: null,
+    };
+
+    // Commit state first for atomic CAS across concurrent callers
+    this.raffleState = winnerState;
+    this.saveToStorage('raffle_state', winnerState);
+    this.post({ type: 'RAFFLE_STATE', payload: winnerState });
+    this.raffleStateListeners.forEach(cb => cb(winnerState));
+
+    const winnerRecord = {
+      entryId: survivor.id,
+      name: survivor.name,
+      round: nextRound,
+      wonAt: Date.now(),
+    };
+    const updatedPrizes = latestPrizes.map(p =>
+      p.id === prize.id ? { ...p, winner: winnerRecord } : p
+    );
+    await this.updateRafflePrizes(updatedPrizes);
+
+    const newLog: RaffleHistoryLog = {
+      id: winSpinId,
+      prizeId: prize.id,
+      prizeName: prize.name,
+      winnerName: survivor.name,
+      totalEntries: prize.entries.length,
+      winningRound: nextRound,
+      timestamp: Date.now(),
+    };
+    const latestHistory = this.loadFromStorage('raffle_history', this.raffleHistory);
+    const nextHistory = [newLog, ...latestHistory];
+    this.raffleHistory = nextHistory;
+    this.saveToStorage('raffle_history', nextHistory);
+    this.post({ type: 'RAFFLE_HISTORY', payload: nextHistory });
+    this.raffleHistoryListeners.forEach(cb => cb(nextHistory));
+  }
+
   async advanceRaffleFromElimination(expectedSpinId: string): Promise<boolean> {
     const latestState = this.loadFromStorage('raffle_state', this.raffleState);
     if (
@@ -556,6 +630,13 @@ export class LocalBroadcastChannelAdapter implements RealtimeAdapter {
     const latestPrizes = this.loadFromStorage('raffle_prizes', this.rafflePrizes);
     const prize = latestPrizes.find(p => p.id === latestState.activePrizeId);
     if (!prize || prize.winner) return false;
+
+    const remaining = getRemainingRaffleEntries(prize);
+    // If only 1 survivor remains after penultimate elimination, announce them immediately without spinning 1 slice!
+    if (remaining.length === 1) {
+      await this.crownSoleSurvivor(prize, latestPrizes, latestState, remaining[0], expectedSpinId);
+      return true;
+    }
 
     const built = this.buildNextRaffleSpin(prize, latestState);
     if (!built) return false;

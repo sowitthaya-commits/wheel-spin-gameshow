@@ -8,6 +8,7 @@ interface EliminationOverlayProps {
   name: string;
   round: number;
   targetRound: number;
+  isLastSurvivorNext?: boolean;
 }
 
 export const EliminationOverlay: React.FC<EliminationOverlayProps> = ({
@@ -15,6 +16,7 @@ export const EliminationOverlay: React.FC<EliminationOverlayProps> = ({
   name,
   round,
   targetRound,
+  isLastSurvivorNext = false,
 }) => {
   if (!isOpen) return null;
 
@@ -40,8 +42,14 @@ export const EliminationOverlay: React.FC<EliminationOverlayProps> = ({
           />
         </div>
 
-        <p className="mt-4 text-sm font-semibold text-white/60 animate-pulse">
-          กำลังตัดชื่อออกและหมุนรอบถัดไป...
+        <p
+          className={`mt-4 text-sm font-bold animate-pulse ${
+            isLastSurvivorNext ? 'text-gold-light' : 'text-white/60'
+          }`}
+        >
+          {isLastSurvivorNext
+            ? 'เหลือผู้โชคดีคนสุดท้ายแล้ว! กำลังประกาศรางวัล...'
+            : 'กำลังตัดชื่อออกและหมุนรอบถัดไป...'}
         </p>
       </div>
     </div>

@@ -177,4 +177,53 @@ describe('FirebaseRealtimeAdapter Raffle Concurrency & Transactions', () => {
     );
     expect(mockUpdate).not.toHaveBeenCalled();
   });
+
+  it('crowns sole survivor directly as WINNER in advanceRaffleFromElimination without a 1-person spin', async () => {
+    const prizesWith2: RafflePrize[] = [
+      {
+        ...samplePrizes[0],
+        entries: [
+          { id: 'e1', name: 'คุณสมชาย' },
+          { id: 'e2', name: 'คุณสมหญิง' },
+        ],
+        eliminatedIds: ['e1'],
+        targetRound: 2,
+      },
+    ];
+    window.localStorage.setItem('wheel_raffle_prizes', JSON.stringify(prizesWith2));
+    const adapter = new FirebaseRealtimeAdapter({ apiKey: 'k', databaseURL: 'https://test', projectId: 'p' });
+
+    mockRunTransaction.mockImplementationOnce(async (_ref, updater) => {
+      const next = updater({
+        activePrizeId: 'rp1',
+        status: 'ELIMINATING',
+        currentRound: 1,
+        spinData: {
+          spinId: 'spin_penult_1',
+          prizeId: 'rp1',
+          round: 1,
+          targetRound: 2,
+          isFinalRound: false,
+          startAngle: 0,
+          targetAngle: 2160,
+          durationMs: 4000,
+          startTimestamp: Date.now() - 5000,
+          selectedEntryId: 'e1',
+          selectedName: 'คุณสมชาย',
+        },
+        lastEliminated: { entryId: 'e1', name: 'คุณสมชาย', round: 1, shownAt: Date.now() - 2500 },
+      });
+      expect(next.status).toBe('WINNER');
+      expect(next.currentRound).toBe(2);
+      expect(next.spinData.selectedEntryId).toBe('e2');
+      expect(next.spinData.selectedName).toBe('คุณสมหญิง');
+      return { committed: true, snapshot: { val: () => next } };
+    });
+
+    const ok = await adapter.advanceRaffleFromElimination('spin_penult_1');
+    expect(ok).toBe(true);
+    const setPaths = mockSet.mock.calls.map(c => c[0].path);
+    expect(setPaths).toContain('raffle/prizes/0/winner');
+    expect(setPaths).toContain('raffle/history/rwin_spin_penult_1');
+  });
 });
